@@ -17,6 +17,8 @@
 //! the chunk is optional and carries no data a spatial query needs, a reader
 //! that does not know it skips it and loses nothing but the aggregates.
 
+use std::ops::ControlFlow;
+
 use crate::estimate::subtree_leaf_range;
 use crate::index2d::{MASK_CHUNK, for_each_hit, for_each_hit_rev, frame};
 use crate::persistence::{
@@ -24,7 +26,7 @@ use crate::persistence::{
 };
 use crate::range::overlap_mask_at;
 use crate::traversal::ScratchStack;
-use crate::tree_access::TreeAccess;
+use crate::tree_access::{TreeAccess, leaf_group_range};
 
 mod heaviest;
 
@@ -62,6 +64,25 @@ pub struct Aggregate {
     /// Bitwise OR of the per-item category masks over the hits, when the index
     /// carries the mask column.
     pub mask: Option<u64>,
+}
+
+/// Three-way decision returned by a node predicate during an aggregate-guided
+/// traversal (`search_with_aggregates_each`).
+///
+/// The predicate inspects both a node's bounding box and its stored
+/// [`Aggregate`] summary (`count`, `sum`, `min`, `max`, `mask`) and decides
+/// whether to skip the subtree, descend into its children, or emit every leaf
+/// underneath without further tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeDecision {
+    /// Reject this node or leaf and skip its entire subtree.
+    Prune,
+    /// This node may contain matching items: descend into its children (or, on
+    /// a leaf, emit the item with `covered = false`).
+    Descend,
+    /// Every item in this subtree is guaranteed to match: emit all of its
+    /// leaves with `covered = true` without testing descendants.
+    AcceptAll,
 }
 
 /// Per-node summaries attached to an index: what
@@ -439,6 +460,142 @@ where
         }
     }
     out
+}
+
+/// Build the [`Aggregate`] summary for a single tree node (internal or leaf)
+/// at `pos` on `level`.
+#[inline]
+fn node_aggregate<T: TreeAccess, S: AggregateSource>(
+    tree: &T,
+    agg: &S,
+    pos: usize,
+    level: usize,
+) -> Aggregate {
+    let scalar = agg.columns() & COLUMN_SCALAR != 0;
+    let mask = agg.columns() & COLUMN_MASK != 0;
+    let count = if level == 0 {
+        1
+    } else {
+        subtree_leaf_count(tree, pos, level)
+    };
+    let (sum, min, max) = if scalar {
+        if level == 0 {
+            let v = agg.item_scalar(pos);
+            (Some(v), Some(v), Some(v))
+        } else {
+            let (s, lo, hi) = agg.node_scalar(pos);
+            (Some(s), Some(lo), Some(hi))
+        }
+    } else {
+        (None, None, None)
+    };
+    let mask_val = if mask {
+        Some(if level == 0 {
+            agg.item_mask(pos)
+        } else {
+            agg.node_mask(pos)
+        })
+    } else {
+        None
+    };
+    Aggregate {
+        count,
+        sum,
+        min,
+        max,
+        mask: mask_val,
+    }
+}
+
+/// Walk the tree using a three-way node predicate over `(bounds, Aggregate)`.
+///
+/// Each node is tested once with `decide(bounds, agg)`:
+/// - [`NodeDecision::Prune`] skips the subtree;
+/// - [`NodeDecision::AcceptAll`] emits every leaf in the subtree with
+///   `covered = true` without testing descendants;
+/// - [`NodeDecision::Descend`] descends into children (or emits a leaf with
+///   `covered = false`).
+pub(crate) fn search_with_aggregates_each_core<B, T, S, D, F>(
+    tree: &T,
+    agg: &S,
+    mut decide: D,
+    mut visitor: F,
+) -> ControlFlow<B>
+where
+    T: TreeAccess,
+    S: AggregateSource,
+    D: FnMut(T::Bounds, Aggregate) -> NodeDecision,
+    F: FnMut(usize, bool) -> ControlFlow<B>,
+{
+    let num_items = tree.tree_num_items();
+    if num_items == 0 {
+        return ControlFlow::Continue(());
+    }
+
+    let root = tree.tree_num_nodes() - 1;
+    let top = tree.tree_level_count() - 1;
+    match decide(tree.tree_bounds(root), node_aggregate(tree, agg, root, top)) {
+        NodeDecision::Prune => return ControlFlow::Continue(()),
+        NodeDecision::AcceptAll => {
+            for pos in 0..num_items {
+                visitor(tree.tree_index(pos), true)?;
+            }
+            return ControlFlow::Continue(());
+        }
+        NodeDecision::Descend => {
+            if top == 0 {
+                return visitor(tree.tree_index(0), false);
+            }
+        }
+    }
+
+    let mut stack = ScratchStack::take();
+    let mut node_index = tree.tree_index(root);
+    let mut level = top - 1;
+    let mut contained = false;
+
+    loop {
+        let end = (node_index + tree.tree_node_size()).min(tree.tree_level_bound(level));
+
+        if contained {
+            let (start, leaf_end) = leaf_group_range(tree, node_index, end, level);
+            for pos in start..leaf_end {
+                visitor(tree.tree_index(pos), true)?;
+            }
+        } else if level == 0 {
+            for pos in node_index..end {
+                match decide(tree.tree_bounds(pos), node_aggregate(tree, agg, pos, 0)) {
+                    NodeDecision::Prune => {}
+                    NodeDecision::Descend => visitor(tree.tree_index(pos), false)?,
+                    NodeDecision::AcceptAll => visitor(tree.tree_index(pos), true)?,
+                }
+            }
+        } else {
+            let child_level = level - 1;
+            for pos in (node_index..end).rev() {
+                match decide(tree.tree_bounds(pos), node_aggregate(tree, agg, pos, level)) {
+                    NodeDecision::Prune => {}
+                    NodeDecision::Descend => {
+                        stack.push(frame::pack(tree.tree_index(pos), child_level));
+                    }
+                    NodeDecision::AcceptAll => {
+                        stack.push(
+                            frame::pack(tree.tree_index(pos), child_level) | frame::CONTAINED,
+                        );
+                    }
+                }
+            }
+        }
+
+        match stack.pop() {
+            Some(f) => {
+                node_index = frame::node(f);
+                level = frame::level(f);
+                contained = frame::contained(f);
+            }
+            None => return ControlFlow::Continue(()),
+        }
+    }
 }
 
 /// The running fold of `aggregate_region_core`.

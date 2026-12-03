@@ -152,7 +152,7 @@ mod tree;
 mod tree_access;
 mod triangle;
 
-pub use aggregates::{Aggregate, Aggregates, AggregatesView};
+pub use aggregates::{Aggregate, Aggregates, AggregatesView, NodeDecision};
 pub use build::BuildError;
 pub use builder2d::Index2DBuilder;
 pub use builder3d::Index3DBuilder;

@@ -1463,6 +1463,30 @@ impl Index3D {
         ))
     }
 
+    /// Walk the tree with a three-way node predicate over `(Box3D, Aggregate)`.
+    ///
+    /// Returns `None` if this index was built without aggregates. Otherwise,
+    /// `decide` is called on each visited node and leaf:
+    /// [`NodeDecision::Prune`](crate::NodeDecision::Prune) skips the subtree,
+    /// [`NodeDecision::AcceptAll`](crate::NodeDecision::AcceptAll) emits every
+    /// leaf under the node with `covered = true` without testing descendants,
+    /// and [`NodeDecision::Descend`](crate::NodeDecision::Descend) descends
+    /// (or emits a leaf with `covered = false`).
+    pub fn search_with_aggregates_each<B, D, F>(
+        &self,
+        decide: D,
+        visitor: F,
+    ) -> Option<ControlFlow<B>>
+    where
+        D: FnMut(Box3D, Aggregate) -> crate::NodeDecision,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::search_with_aggregates_each_core(
+            self, agg, decide, visitor,
+        ))
+    }
+
     /// Return every unordered pair of distinct items within this index whose
     /// boxes lie within `max_distance` of each other, each pair exactly once. See
     /// [`Index3D::join_within`] for the distance semantics and
@@ -2276,6 +2300,30 @@ impl<'a> Index3DView<'a> {
             agg,
             |node| region.overlaps_box(node),
             |node| region.contains_box(node),
+        ))
+    }
+
+    /// Walk the tree with a three-way node predicate over `(Box3D, Aggregate)`.
+    ///
+    /// Returns `None` if this index was built without aggregates. Otherwise,
+    /// `decide` is called on each visited node and leaf:
+    /// [`NodeDecision::Prune`](crate::NodeDecision::Prune) skips the subtree,
+    /// [`NodeDecision::AcceptAll`](crate::NodeDecision::AcceptAll) emits every
+    /// leaf under the node with `covered = true` without testing descendants,
+    /// and [`NodeDecision::Descend`](crate::NodeDecision::Descend) descends
+    /// (or emits a leaf with `covered = false`).
+    pub fn search_with_aggregates_each<B, D, F>(
+        &self,
+        decide: D,
+        visitor: F,
+    ) -> Option<ControlFlow<B>>
+    where
+        D: FnMut(Box3D, Aggregate) -> crate::NodeDecision,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::search_with_aggregates_each_core(
+            self, agg, decide, visitor,
         ))
     }
 

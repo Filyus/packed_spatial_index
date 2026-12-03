@@ -577,3 +577,145 @@ fn aggregate_region_2d_and_3d_matches_manual_fold() {
         assert_agg_close(sview3.aggregate_region(hs3).unwrap(), want_hs3);
     }
 }
+
+#[test]
+fn search_with_aggregates_each_prunes_and_accepts_subtrees() {
+    use packed_spatial_index::NodeDecision;
+    use std::ops::ControlFlow;
+
+    let mut boxes = Vec::new();
+    let mut scalars = Vec::new();
+    let mut masks = Vec::new();
+    for gy in 0..10 {
+        for gx in 0..10 {
+            let x = gx as f64 * 10.0;
+            let y = gy as f64 * 10.0;
+            boxes.push(Box2D::new(x, y, x + 4.0, y + 4.0));
+            // Left half: low scalar (< 10), right half: high scalar (>= 100)
+            scalars.push(if gx < 5 { gx as f64 } else { 100.0 + gx as f64 });
+            // Top half: bit 0, bottom half: bit 1
+            masks.push(if gy < 5 { 0b01 } else { 0b10 });
+        }
+    }
+
+    let mut b = Index2DBuilder::new(boxes.len()).node_size(4);
+    for &bx in &boxes {
+        b.add(bx);
+    }
+    let idx = b
+        .aggregate_scalar(&scalars)
+        .aggregate_mask(&masks)
+        .finish()
+        .unwrap();
+    let bytes = idx.to_bytes();
+    let view = Index2DView::from_bytes(&bytes).unwrap();
+
+    // Index without aggregates returns None.
+    let mut plain_b = Index2DBuilder::new(1);
+    plain_b.add(boxes[0]);
+    let plain = plain_b.finish().unwrap();
+    assert!(
+        plain
+            .search_with_aggregates_each(
+                |_, _| NodeDecision::AcceptAll,
+                |_, _| ControlFlow::<()>::Continue(()),
+            )
+            .is_none()
+    );
+
+    let window = Box2D::new(10.0, 0.0, 95.0, 95.0);
+    let min_scalar = 100.0;
+    let want_mask = 0b01u64;
+
+    let mut expected: Vec<usize> = (0..boxes.len())
+        .filter(|&i| {
+            boxes[i].overlaps(window) && scalars[i] >= min_scalar && (masks[i] & want_mask) != 0
+        })
+        .collect();
+    expected.sort_unstable();
+
+    type Decider<'a> = &'a mut dyn FnMut(Box2D, Aggregate) -> NodeDecision;
+    type Visitor<'a> = &'a mut dyn FnMut(usize, bool) -> ControlFlow<()>;
+
+    let run = |f: &dyn Fn(Decider<'_>, Visitor<'_>)| {
+        let mut out = Vec::new();
+        let mut decisions = 0usize;
+        f(
+            &mut |bounds, agg| {
+                decisions += 1;
+                if !bounds.overlaps(window)
+                    || agg.max.unwrap() < min_scalar
+                    || (agg.mask.unwrap() & want_mask) == 0
+                {
+                    return NodeDecision::Prune;
+                }
+                if window.contains(bounds)
+                    && agg.min.unwrap() >= min_scalar
+                    && agg.mask.unwrap() == want_mask
+                {
+                    return NodeDecision::AcceptAll;
+                }
+                NodeDecision::Descend
+            },
+            &mut |id, covered| {
+                out.push((id, covered));
+                ControlFlow::Continue(())
+            },
+        );
+        let mut ids: Vec<usize> = out.iter().map(|&(i, _)| i).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, expected);
+        assert!(
+            out.iter().any(|&(_, c)| c),
+            "expected at least one AcceptAll subtree"
+        );
+        assert!(decisions < boxes.len(), "expected pruning to skip nodes");
+    };
+
+    run(&|d, v| {
+        let _ = idx.search_with_aggregates_each(d, v).unwrap();
+    });
+    run(&|d, v| {
+        let _ = view.search_with_aggregates_each(d, v).unwrap();
+    });
+
+    #[cfg(feature = "simd")]
+    {
+        let mut sb = Index2DBuilder::new(boxes.len()).node_size(4);
+        for &bx in &boxes {
+            sb.add(bx);
+        }
+        let simd = sb
+            .aggregate_scalar(&scalars)
+            .aggregate_mask(&masks)
+            .finish_simd()
+            .unwrap();
+        let sbytes = simd.to_bytes();
+        let sview = packed_spatial_index::SimdIndex2DView::from_bytes(&sbytes).unwrap();
+        run(&|d, v| {
+            let _ = simd.search_with_aggregates_each(d, v).unwrap();
+        });
+        run(&|d, v| {
+            let _ = sview.search_with_aggregates_each(d, v).unwrap();
+        });
+    }
+
+    // Early exit via ControlFlow::Break
+    let mut seen = 0usize;
+    let stopped = idx
+        .search_with_aggregates_each(
+            |_, _| NodeDecision::AcceptAll,
+            |id, covered| {
+                assert!(covered);
+                seen += 1;
+                if seen == 3 {
+                    ControlFlow::Break(id)
+                } else {
+                    ControlFlow::Continue(())
+                }
+            },
+        )
+        .unwrap();
+    assert!(matches!(stopped, ControlFlow::Break(_)));
+    assert_eq!(seen, 3);
+}

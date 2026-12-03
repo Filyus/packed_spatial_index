@@ -1243,6 +1243,23 @@ impl SimdIndex3D {
         ))
     }
 
+    /// Walk the tree with a three-way node predicate over `(Box3D, Aggregate)`.
+    /// Returns `None` if this index was built without aggregates.
+    pub fn search_with_aggregates_each<B, D, F>(
+        &self,
+        decide: D,
+        visitor: F,
+    ) -> Option<ControlFlow<B>>
+    where
+        D: FnMut(Box3D, Aggregate) -> crate::NodeDecision,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::search_with_aggregates_each_core(
+            self, agg, decide, visitor,
+        ))
+    }
+
     /// Return every unordered pair of distinct items within this index whose
     /// boxes lie within `max_distance` of each other, each pair exactly once. See
     /// [`Index2D::pairs_within`](crate::Index2D::pairs_within).
@@ -3037,6 +3054,23 @@ impl<'a> SimdIndex3DView<'a> {
             agg,
             |node| region.overlaps_box(node),
             |node| region.contains_box(node),
+        ))
+    }
+
+    /// Walk the tree with a three-way node predicate over `(Box3D, Aggregate)`.
+    /// Returns `None` if this index was built without aggregates.
+    pub fn search_with_aggregates_each<B, D, F>(
+        &self,
+        decide: D,
+        visitor: F,
+    ) -> Option<ControlFlow<B>>
+    where
+        D: FnMut(Box3D, Aggregate) -> crate::NodeDecision,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::search_with_aggregates_each_core(
+            self, agg, decide, visitor,
         ))
     }
 

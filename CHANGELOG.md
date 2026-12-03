@@ -23,6 +23,11 @@ All notable changes to this crate are documented here.
   `Overlaps2D` / `Overlaps3D` region across all aggregate-bearing frontends
   (`Index2D`/`3D`, `SimdIndex2D`/`3D`, and their views), folding covered
   subtrees in O(1).
+- **Aggregate-guided traversal pruning.** Added `NodeDecision`
+  (`Prune` / `Descend` / `AcceptAll`) and `search_with_aggregates_each(decide, visitor)`
+  across all aggregate-bearing frontends, allowing callers to prune subtrees or
+  accept whole subtrees (`covered = true`) from both node bounds and stored
+  scalar/mask `Aggregate` summaries.
 
 ## [0.37.2](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.1...psi-v0.37.2) - 2026-11-27
 

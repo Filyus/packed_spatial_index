@@ -8,8 +8,9 @@
 //!   BENCH_PIN_CORE=8 cargo bench --bench paired_aggregate
 
 use std::hint::black_box;
+use std::ops::ControlFlow;
 
-use packed_spatial_index::{Box2D, Index2D, Index2DBuilder};
+use packed_spatial_index::{Box2D, Index2D, Index2DBuilder, NodeDecision};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -84,6 +85,27 @@ fn main() {
                         + a.mask.unwrap_or(0).count_ones() as u64;
                 }
                 t as usize
+            }),
+            paired::arm("search_with_aggregates", || {
+                let mut t = 0usize;
+                for &w in black_box(&windows) {
+                    let _ = index.search_with_aggregates_each(
+                        |b, a| {
+                            if !b.overlaps(w) || a.max.unwrap_or(0.0) < 50.0 {
+                                NodeDecision::Prune
+                            } else if w.contains(b) && a.min.unwrap_or(0.0) >= 50.0 {
+                                NodeDecision::AcceptAll
+                            } else {
+                                NodeDecision::Descend
+                            }
+                        },
+                        |id, _| {
+                            t += id;
+                            ControlFlow::<()>::Continue(())
+                        },
+                    );
+                }
+                t
             }),
         ];
         paired::run(&label, &mut arms, "count (control)");

@@ -19,7 +19,6 @@
 
 use std::ops::ControlFlow;
 
-use crate::estimate::subtree_leaf_range;
 use crate::index2d::{MASK_CHUNK, for_each_hit, for_each_hit_rev, frame};
 use crate::persistence::{
     LoadError, read_f64_le_unchecked, read_u16_at, read_u32_at, read_u64_le_unchecked,
@@ -406,11 +405,12 @@ where
         acc.count = num_items as u64;
         acc.node(agg, root);
     } else {
+        let node_size = tree.tree_node_size();
         let mut stack = ScratchStack::take();
         let mut node_index = root;
         let mut level = top;
         loop {
-            let end = (node_index + tree.tree_node_size()).min(tree.tree_level_bound(level));
+            let end = (node_index + node_size).min(tree.tree_level_bound(level));
             if level == 0 {
                 let mut start = node_index;
                 while start < end {
@@ -430,7 +430,9 @@ where
                     for_each_hit_rev(overlap_mask_at(tree, start, stop, &overlaps), |i| {
                         let pos = start + i;
                         if contains(tree.tree_bounds(pos)) {
-                            acc.count += subtree_leaf_count(tree, pos, level);
+                            let level_start = tree.tree_level_bound(child_level);
+                            let span = node_size.checked_pow(level as u32).unwrap_or(usize::MAX);
+                            acc.count += subtree_leaf_count_fast(pos, level_start, span, num_items);
                             acc.node(agg, pos);
                         } else {
                             stack.push(frame::pack(tree.tree_index(pos), child_level));
@@ -462,39 +464,76 @@ where
     out
 }
 
-/// Build the [`Aggregate`] summary for a single tree node (internal or leaf)
-/// at `pos` on `level`.
+/// Precompute `node_size^level` (saturating at `usize::MAX`) for every level
+/// `0..level_count` once per query so inner loops never call `checked_pow`.
+const MAX_TREE_LEVELS: usize = 32;
+
 #[inline]
-fn node_aggregate<T: TreeAccess, S: AggregateSource>(
-    tree: &T,
+fn compute_level_spans(node_size: usize, level_count: usize) -> [usize; MAX_TREE_LEVELS] {
+    let mut spans = [usize::MAX; MAX_TREE_LEVELS];
+    let mut span = 1usize;
+    let limit = level_count.min(MAX_TREE_LEVELS);
+    for slot in spans.iter_mut().take(limit) {
+        *slot = span;
+        span = span.saturating_mul(node_size);
+    }
+    spans
+}
+
+/// Leaf-array count under the node at `pos` on `level`, using precomputed
+/// `level_start` and `span = node_size^level`.
+#[inline(always)]
+fn subtree_leaf_count_fast(pos: usize, level_start: usize, span: usize, num_items: usize) -> u64 {
+    let start = (pos - level_start).saturating_mul(span).min(num_items);
+    let end = start.saturating_add(span).min(num_items);
+    (end - start) as u64
+}
+
+/// Build the [`Aggregate`] summary for a single leaf item at `pos`.
+#[inline(always)]
+fn leaf_aggregate<S: AggregateSource>(
     agg: &S,
     pos: usize,
-    level: usize,
+    has_scalar: bool,
+    has_mask: bool,
 ) -> Aggregate {
-    let scalar = agg.columns() & COLUMN_SCALAR != 0;
-    let mask = agg.columns() & COLUMN_MASK != 0;
-    let count = if level == 0 {
-        1
-    } else {
-        subtree_leaf_count(tree, pos, level)
-    };
-    let (sum, min, max) = if scalar {
-        if level == 0 {
-            let v = agg.item_scalar(pos);
-            (Some(v), Some(v), Some(v))
-        } else {
-            let (s, lo, hi) = agg.node_scalar(pos);
-            (Some(s), Some(lo), Some(hi))
-        }
+    let (sum, min, max) = if has_scalar {
+        let v = agg.item_scalar(pos);
+        (Some(v), Some(v), Some(v))
     } else {
         (None, None, None)
     };
-    let mask_val = if mask {
-        Some(if level == 0 {
-            agg.item_mask(pos)
-        } else {
-            agg.node_mask(pos)
-        })
+    let mask = if has_mask {
+        Some(agg.item_mask(pos))
+    } else {
+        None
+    };
+    Aggregate {
+        count: 1,
+        sum,
+        min,
+        max,
+        mask,
+    }
+}
+
+/// Build the [`Aggregate`] summary for a single internal node at `pos`.
+#[inline(always)]
+fn internal_aggregate<S: AggregateSource>(
+    agg: &S,
+    pos: usize,
+    count: u64,
+    has_scalar: bool,
+    has_mask: bool,
+) -> Aggregate {
+    let (sum, min, max) = if has_scalar {
+        let (s, lo, hi) = agg.node_scalar(pos);
+        (Some(s), Some(lo), Some(hi))
+    } else {
+        (None, None, None)
+    };
+    let mask = if has_mask {
+        Some(agg.node_mask(pos))
     } else {
         None
     };
@@ -503,7 +542,7 @@ fn node_aggregate<T: TreeAccess, S: AggregateSource>(
         sum,
         min,
         max,
-        mask: mask_val,
+        mask,
     }
 }
 
@@ -532,9 +571,19 @@ where
         return ControlFlow::Continue(());
     }
 
+    let cols = agg.columns();
+    let has_scalar = cols & COLUMN_SCALAR != 0;
+    let has_mask = cols & COLUMN_MASK != 0;
     let root = tree.tree_num_nodes() - 1;
-    let top = tree.tree_level_count() - 1;
-    match decide(tree.tree_bounds(root), node_aggregate(tree, agg, root, top)) {
+    let level_count = tree.tree_level_count();
+    let top = level_count - 1;
+
+    let root_agg = if top == 0 {
+        leaf_aggregate(agg, root, has_scalar, has_mask)
+    } else {
+        internal_aggregate(agg, root, num_items as u64, has_scalar, has_mask)
+    };
+    match decide(tree.tree_bounds(root), root_agg) {
         NodeDecision::Prune => return ControlFlow::Continue(()),
         NodeDecision::AcceptAll => {
             for pos in 0..num_items {
@@ -549,13 +598,15 @@ where
         }
     }
 
+    let node_size = tree.tree_node_size();
+    let level_spans = compute_level_spans(node_size, level_count);
     let mut stack = ScratchStack::take();
     let mut node_index = tree.tree_index(root);
     let mut level = top - 1;
     let mut contained = false;
 
     loop {
-        let end = (node_index + tree.tree_node_size()).min(tree.tree_level_bound(level));
+        let end = (node_index + node_size).min(tree.tree_level_bound(level));
 
         if contained {
             let (start, leaf_end) = leaf_group_range(tree, node_index, end, level);
@@ -564,7 +615,8 @@ where
             }
         } else if level == 0 {
             for pos in node_index..end {
-                match decide(tree.tree_bounds(pos), node_aggregate(tree, agg, pos, 0)) {
+                let a = leaf_aggregate(agg, pos, has_scalar, has_mask);
+                match decide(tree.tree_bounds(pos), a) {
                     NodeDecision::Prune => {}
                     NodeDecision::Descend => visitor(tree.tree_index(pos), false)?,
                     NodeDecision::AcceptAll => visitor(tree.tree_index(pos), true)?,
@@ -572,8 +624,15 @@ where
             }
         } else {
             let child_level = level - 1;
+            let level_start = tree.tree_level_bound(child_level);
+            let span = level_spans
+                .get(level)
+                .copied()
+                .unwrap_or_else(|| node_size.checked_pow(level as u32).unwrap_or(usize::MAX));
             for pos in (node_index..end).rev() {
-                match decide(tree.tree_bounds(pos), node_aggregate(tree, agg, pos, level)) {
+                let count = subtree_leaf_count_fast(pos, level_start, span, num_items);
+                let a = internal_aggregate(agg, pos, count, has_scalar, has_mask);
+                match decide(tree.tree_bounds(pos), a) {
                     NodeDecision::Prune => {}
                     NodeDecision::Descend => {
                         stack.push(frame::pack(tree.tree_index(pos), child_level));
@@ -638,25 +697,6 @@ impl Fold {
             self.or_mask |= agg.item_mask(pos);
         }
     }
-}
-
-/// Leaf-array items under the node at `pos` on `level` (rank arithmetic, see
-/// `estimate::subtree_leaf_range`).
-#[inline]
-fn subtree_leaf_count<T: TreeAccess>(tree: &T, pos: usize, level: usize) -> u64 {
-    let level_start = if level == 0 {
-        0
-    } else {
-        tree.tree_level_bound(level - 1)
-    };
-    let (start, end) = subtree_leaf_range(
-        pos,
-        level,
-        level_start,
-        tree.tree_node_size(),
-        tree.tree_num_items(),
-    );
-    (end - start) as u64
 }
 
 /// Parse an `AGGR` chunk body into a zero-copy view.

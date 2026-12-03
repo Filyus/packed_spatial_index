@@ -774,6 +774,27 @@ per-item columns at all. Treat `aggregate`/`count` as the price of the two extra
 columns rather than as headroom; the line is closed unless the format grows a
 way to answer from summaries alone.
 
+### Aggregate-guided traversal (`search_with_aggregates_each`)
+
+In `search_with_aggregates_each_core`, precomputing `node_size^level` spans once
+per query, hoisting `has_scalar` / `has_mask` and `level_start` out of the
+inner child loop, and splitting `leaf_aggregate` from `internal_aggregate`
+removes per-child `checked_pow` and column-flag checks. Interleaved rotated A/B
+on `paired_aggregate` (`BENCH_PIN_CORE=0`, 1M 2D items, `node_size = 16`, 3
+rotated pairs, 15 rounds × 5 reps, control = `count` within ~1% bias):
+
+| window (`paired_aggregate`) | baseline median (µs) | hoisted median (µs) | delta |
+| --- | ---: | ---: | ---: |
+| `side 1000` (~1 hit) × 2000 | 1138.4–1257.4 | 676.6–691.0 | **−39.5% (1.65×)** |
+| `side 10000` (~100 hits) × 2000 | 3846.5–4084.6 | 3115.5–3348.3 | **−19.7% (1.25×)** |
+| `side 100000` (~10k hits) × 200 | 13073.7–13195.2 | 11054.0–11265.8 | **−15.1% (1.18×)** |
+
+Two related ideas measured worse and were rejected: precomputing the 256-byte
+`level_spans` array in `aggregate_region_core` cost +3.5% on 1-hit `aggregate`
+queries (where no subtrees are contained), and upfront `assert_len` with
+`#[inline(always)]` on `AggregateSource` regressed `search_with_aggregates_each`
+by +20–41% from code bloat.
+
 ## Overlapping boxes
 
 An R-tree prunes by node bounding box, so the usual worry is that data packed

@@ -28,6 +28,11 @@ All notable changes to this crate are documented here.
   across all aggregate-bearing frontends, allowing callers to prune subtrees or
   accept whole subtrees (`covered = true`) from both node bounds and stored
   scalar/mask `Aggregate` summaries.
+- **Node aggregates on `f32` frontends.** Added `aggregates()`, `aggregate()`,
+  `aggregate_region()`, `search_with_aggregates_each()`, and `AGGR` chunk
+  round-trip serialization to `Index2DF32`, `SimdIndex2DF32`,
+  `SimdIndex2DF32View`, `Index3DF32`, `SimdIndex3DF32`, and
+  `SimdIndex3DF32View`.
 
 ## [0.37.2](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.1...psi-v0.37.2) - 2026-11-27
 

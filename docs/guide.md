@@ -148,10 +148,12 @@ file; `search_iter` is the lazy iterator form of range search.
 | `SimdIndex2DF32` / `SimdIndex3DF32` (f32) | ✓* | ✓* | ✓* | ✓* | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | `StreamIndex2D` / `StreamIndex3D` (and `…F32`) | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | read | ✗ | ✓ |
 
-Aggregates (`aggregate(query)` over the `AGGR` chunk) ride the four **f64**
-rows: `✓` where the table says `✓`, `✗` everywhere else — the `f32` indexes and
-the streaming readers skip the chunk and answer without it, only without the
-fold. A window covering the whole extent is one root summary; see
+Aggregates (`aggregate(query)`, `aggregate_region(region)`, and
+`search_with_aggregates_each(decide, visitor)` over the `AGGR` chunk) ride all
+in-memory and view frontends — both **f64** and **f32** (`Index2D`/`3D`,
+`SimdIndex2D`/`3D`, `Index2DF32`/`3DF32`, `SimdIndex2DF32`/`3DF32`, and their
+views); the streaming readers skip the chunk and answer without it. A window
+covering the whole extent is one root summary; see
 [the API map](api.md) for the build-time `aggregate_scalar` / `aggregate_mask`
 columns.
 

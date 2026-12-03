@@ -719,3 +719,135 @@ fn search_with_aggregates_each_prunes_and_accepts_subtrees() {
     assert!(matches!(stopped, ControlFlow::Break(_)));
     assert_eq!(seen, 3);
 }
+
+#[cfg(feature = "f32-storage")]
+#[test]
+fn f32_frontends_support_aggregates_and_round_trip() {
+    use packed_spatial_index::NodeDecision;
+    use std::ops::ControlFlow;
+
+    let mut boxes2 = Vec::new();
+    let mut scalars2 = Vec::new();
+    let mut masks2 = Vec::new();
+    for gy in 0..8 {
+        for gx in 0..8 {
+            let x = gx as f64 * 10.0;
+            let y = gy as f64 * 10.0;
+            boxes2.push(Box2D::new(x, y, x + 4.0, y + 4.0));
+            scalars2.push((gx * 10 + gy) as f64);
+            masks2.push(1u64 << (gy % 4));
+        }
+    }
+
+    let mut b = Index2DBuilder::new(boxes2.len()).node_size(4);
+    for &bx in &boxes2 {
+        b.add(bx);
+    }
+    let idx = b
+        .aggregate_scalar(&scalars2)
+        .aggregate_mask(&masks2)
+        .finish_f32()
+        .unwrap();
+    assert!(idx.aggregates().is_some());
+
+    let bytes = idx.serialize().to_bytes().unwrap();
+    let reloaded = packed_spatial_index::Index2DF32::from_bytes(&bytes).unwrap();
+    assert!(reloaded.aggregates().is_some());
+
+    let query = Box2D::new(15.0, 15.0, 65.0, 65.0);
+    let agg = idx.aggregate(query).unwrap();
+    assert_eq!(reloaded.aggregate(query), Some(agg));
+    assert_eq!(idx.aggregate_region(query), Some(agg));
+    assert_eq!(agg.count, idx.count(query) as u64);
+
+    // Aggregate-guided pruning on f32
+    let mut pruned_ids = Vec::new();
+    let _ = idx
+        .search_with_aggregates_each(
+            |bounds, a| {
+                if !bounds.overlaps(query) || a.max.unwrap() < 40.0 {
+                    NodeDecision::Prune
+                } else if query.contains(bounds) && a.min.unwrap() >= 40.0 {
+                    NodeDecision::AcceptAll
+                } else {
+                    NodeDecision::Descend
+                }
+            },
+            |id, _| {
+                pruned_ids.push(id);
+                ControlFlow::<()>::Continue(())
+            },
+        )
+        .unwrap();
+    pruned_ids.sort_unstable();
+    let mut expected: Vec<usize> = idx
+        .search(query)
+        .into_iter()
+        .filter(|&id| scalars2[id] >= 40.0)
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(pruned_ids, expected);
+
+    #[cfg(feature = "simd")]
+    {
+        let mut sb = Index2DBuilder::new(boxes2.len()).node_size(4);
+        for &bx in &boxes2 {
+            sb.add(bx);
+        }
+        let simd = sb
+            .aggregate_scalar(&scalars2)
+            .aggregate_mask(&masks2)
+            .finish_simd_f32()
+            .unwrap();
+        let sbytes = simd.to_bytes();
+        let sreload = packed_spatial_index::SimdIndex2DF32::from_bytes(&sbytes).unwrap();
+        let sview = packed_spatial_index::SimdIndex2DF32View::from_bytes(&sbytes).unwrap();
+
+        assert_eq!(simd.aggregate(query), Some(agg));
+        assert_eq!(sreload.aggregate(query), Some(agg));
+        assert_eq!(sview.aggregate(query), Some(agg));
+        assert_eq!(sview.aggregate_region(query), Some(agg));
+    }
+
+    // 3D f32
+    let mut boxes3 = Vec::new();
+    let mut scalars3 = Vec::new();
+    for gz in 0..4 {
+        for gy in 0..4 {
+            for gx in 0..4 {
+                let x = gx as f64 * 10.0;
+                let y = gy as f64 * 10.0;
+                let z = gz as f64 * 10.0;
+                boxes3.push(Box3D::new(x, y, z, x + 4.0, y + 4.0, z + 4.0));
+                scalars3.push((gx + gy * 4 + gz * 16) as f64);
+            }
+        }
+    }
+    let mut b3 = Index3DBuilder::new(boxes3.len()).node_size(4);
+    for &bx in &boxes3 {
+        b3.add(bx);
+    }
+    let idx3 = b3.aggregate_scalar(&scalars3).finish_f32().unwrap();
+    let bytes3 = idx3.serialize().to_bytes().unwrap();
+    let reloaded3 = packed_spatial_index::Index3DF32::from_bytes(&bytes3).unwrap();
+    let q3 = Box3D::new(5.0, 5.0, 5.0, 28.0, 28.0, 28.0);
+    let agg3 = idx3.aggregate(q3).unwrap();
+    assert_eq!(reloaded3.aggregate(q3), Some(agg3));
+    assert_eq!(agg3.count, idx3.count(q3) as u64);
+
+    #[cfg(feature = "simd")]
+    {
+        let mut sb3 = Index3DBuilder::new(boxes3.len()).node_size(4);
+        for &bx in &boxes3 {
+            sb3.add(bx);
+        }
+        let simd3 = sb3.aggregate_scalar(&scalars3).finish_simd_f32().unwrap();
+        let sbytes3 = simd3.to_bytes();
+        let sreload3 = packed_spatial_index::SimdIndex3DF32::from_bytes(&sbytes3).unwrap();
+        let sview3 = packed_spatial_index::SimdIndex3DF32View::from_bytes(&sbytes3).unwrap();
+        assert_eq!(simd3.aggregate(q3), Some(agg3));
+        assert_eq!(sreload3.aggregate(q3), Some(agg3));
+        assert_eq!(sview3.aggregate(q3), Some(agg3));
+        assert_eq!(sview3.aggregate_region(q3), Some(agg3));
+    }
+}

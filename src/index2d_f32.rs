@@ -73,6 +73,7 @@ fn index2d_from_columns(columns: F32Columns2D) -> Index2DF32 {
         max_xs: columns.max_xs,
         max_ys: columns.max_ys,
         indices: columns.indices,
+        aggregates: None,
     }
 }
 
@@ -96,6 +97,7 @@ pub(crate) fn build_f32_2(
             max_xs: Vec::new(),
             max_ys: Vec::new(),
             indices: Vec::new(),
+            aggregates: None,
         });
     }
 
@@ -191,6 +193,7 @@ pub(crate) fn build_f32_2(
         max_xs,
         max_ys,
         indices,
+        aggregates: None,
     })
 }
 
@@ -237,6 +240,7 @@ fn build_single_node_soa_f32(
         max_xs,
         max_ys,
         indices,
+        aggregates: None,
     }
 }
 
@@ -268,6 +272,7 @@ pub struct SimdIndex2DF32 {
     max_xs: Vec<f32>,
     max_ys: Vec<f32>,
     indices: Vec<usize>,
+    aggregates: Option<crate::aggregates::Aggregates>,
 }
 
 // Point kNN is a scalar priority-queue descent (not SIMD); the heavy traversal
@@ -1308,7 +1313,56 @@ impl SimdIndex2DF32 {
             |b| crate::estimate::box_fraction_2d(b, query),
         )
     }
+
+    /// Fold node aggregates over `query` (exact over the stored outward-rounded
+    /// `f32` boxes). Returns `None` if this index was built without aggregates.
+    pub fn aggregate(&self, query: Box2D) -> Option<crate::Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::aggregate_region_core(
+            self,
+            agg,
+            |node| node.overlaps(query),
+            |node| query.contains(node),
+        ))
+    }
+
+    /// Fold node aggregates over an arbitrary [`Overlaps2D`](crate::Overlaps2D)
+    /// region. Subtrees accepted by `contains_box` fold in O(1); returns `None`
+    /// if this index was built without aggregates.
+    pub fn aggregate_region<Q: Overlaps2D>(&self, region: Q) -> Option<crate::Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::aggregate_region_core(
+            self,
+            agg,
+            |node| region.overlaps_box(node),
+            |node| region.contains_box(node),
+        ))
+    }
+
+    /// Walk the tree with a three-way node predicate over `(Box2D, Aggregate)`.
+    /// Returns `None` if this index was built without aggregates.
+    pub fn search_with_aggregates_each<B, D, F>(
+        &self,
+        decide: D,
+        visitor: F,
+    ) -> Option<ControlFlow<B>>
+    where
+        D: FnMut(Box2D, crate::Aggregate) -> crate::NodeDecision,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::search_with_aggregates_each_core(
+            self, agg, decide, visitor,
+        ))
+    }
     /// Build the SIMD frontend by moving the columns out of the native f32 build.
+    /// Per-node aggregate summaries attached to this index, if built with
+    /// [`Index2DBuilder::aggregate_scalar`](crate::Index2DBuilder::aggregate_scalar)
+    /// or [`Index2DBuilder::aggregate_mask`](crate::Index2DBuilder::aggregate_mask).
+    pub fn aggregates(&self) -> Option<&crate::Aggregates> {
+        self.aggregates.as_ref()
+    }
+
     pub(crate) fn from_scalar(s: Index2DF32) -> Self {
         Self {
             node_size: s.node_size,
@@ -1319,6 +1373,7 @@ impl SimdIndex2DF32 {
             max_xs: s.max_xs,
             max_ys: s.max_ys,
             indices: s.indices,
+            aggregates: s.aggregates,
         }
     }
 
@@ -2356,6 +2411,7 @@ pub struct SimdIndex2DF32View<'a> {
     level_bounds: Vec<usize>,
     entries: &'a [u8],
     indices: &'a [u8],
+    aggregates: Option<crate::aggregates::AggregatesView<'a>>,
 }
 
 #[cfg(feature = "simd")]
@@ -2630,12 +2686,62 @@ impl<'a> SimdIndex2DF32View<'a> {
             |b| crate::estimate::box_fraction_2d(b, query),
         )
     }
+
+    /// Fold node aggregates over `query` (exact over the stored outward-rounded
+    /// `f32` boxes). Returns `None` if this index was built without aggregates.
+    pub fn aggregate(&self, query: Box2D) -> Option<crate::Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::aggregate_region_core(
+            self,
+            agg,
+            |node| node.overlaps(query),
+            |node| query.contains(node),
+        ))
+    }
+
+    /// Fold node aggregates over an arbitrary [`Overlaps2D`](crate::Overlaps2D)
+    /// region. Subtrees accepted by `contains_box` fold in O(1); returns `None`
+    /// if this index was built without aggregates.
+    pub fn aggregate_region<Q: Overlaps2D>(&self, region: Q) -> Option<crate::Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::aggregate_region_core(
+            self,
+            agg,
+            |node| region.overlaps_box(node),
+            |node| region.contains_box(node),
+        ))
+    }
+
+    /// Walk the tree with a three-way node predicate over `(Box2D, Aggregate)`.
+    /// Returns `None` if this index was built without aggregates.
+    pub fn search_with_aggregates_each<B, D, F>(
+        &self,
+        decide: D,
+        visitor: F,
+    ) -> Option<ControlFlow<B>>
+    where
+        D: FnMut(Box2D, crate::Aggregate) -> crate::NodeDecision,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::search_with_aggregates_each_core(
+            self, agg, decide, visitor,
+        ))
+    }
     /// Borrow a zero-copy view over f32-format `PSINDEX` bytes.
+    /// Per-node aggregate summaries attached to this view, if present in the
+    /// serialized bytes.
+    pub fn aggregates(&self) -> Option<&crate::AggregatesView<'a>> {
+        self.aggregates.as_ref()
+    }
+
     pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, LoadError> {
         let (parsed, payload) = parse_index(bytes, 2, 4)?;
         if payload.is_some() {
             return Err(LoadError::PayloadNotSupported);
         }
+        let aggregates =
+            crate::persistence::parse_aggregates(bytes, parsed.num_nodes, parsed.num_items)?;
         Ok(Self {
             node_size: parsed.node_size,
             num_items: parsed.num_items,
@@ -2644,6 +2750,7 @@ impl<'a> SimdIndex2DF32View<'a> {
             level_bounds: parsed.level_bounds,
             entries: parsed.entries,
             indices: parsed.indices,
+            aggregates,
         })
     }
 
@@ -3237,6 +3344,7 @@ pub struct Index2DF32 {
     max_xs: Vec<f32>,
     max_ys: Vec<f32>,
     indices: Vec<usize>,
+    aggregates: Option<crate::aggregates::Aggregates>,
 }
 
 impl Index2DF32 {
@@ -3510,6 +3618,48 @@ impl Index2DF32 {
             |b| crate::estimate::box_fraction_2d(b, query),
         )
     }
+
+    /// Fold node aggregates over `query` (exact over the stored outward-rounded
+    /// `f32` boxes). Returns `None` if this index was built without aggregates.
+    pub fn aggregate(&self, query: Box2D) -> Option<crate::Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::aggregate_region_core(
+            self,
+            agg,
+            |node| node.overlaps(query),
+            |node| query.contains(node),
+        ))
+    }
+
+    /// Fold node aggregates over an arbitrary [`Overlaps2D`](crate::Overlaps2D)
+    /// region. Subtrees accepted by `contains_box` fold in O(1); returns `None`
+    /// if this index was built without aggregates.
+    pub fn aggregate_region<Q: Overlaps2D>(&self, region: Q) -> Option<crate::Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::aggregate_region_core(
+            self,
+            agg,
+            |node| region.overlaps_box(node),
+            |node| region.contains_box(node),
+        ))
+    }
+
+    /// Walk the tree with a three-way node predicate over `(Box2D, Aggregate)`.
+    /// Returns `None` if this index was built without aggregates.
+    pub fn search_with_aggregates_each<B, D, F>(
+        &self,
+        decide: D,
+        visitor: F,
+    ) -> Option<ControlFlow<B>>
+    where
+        D: FnMut(Box2D, crate::Aggregate) -> crate::NodeDecision,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::search_with_aggregates_each_core(
+            self, agg, decide, visitor,
+        ))
+    }
     /// Build a compact index over each triangle's bounding box.
     pub fn from_triangles<T: Triangle2>(triangles: &[T]) -> Result<Self, BuildError> {
         let mut builder = crate::Index2DBuilder::new(triangles.len());
@@ -3544,7 +3694,32 @@ impl Index2DF32 {
     /// [`StreamIndex2DF32`](crate::StreamIndex2DF32).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LoadError> {
         let (parsed, _payload) = parse_index(bytes, 2, 4)?;
-        Ok(index2d_from_columns(columns2d_from_parsed(&parsed)))
+        let aggregates =
+            crate::persistence::parse_aggregates(bytes, parsed.num_nodes, parsed.num_items)?
+                .map(|v| crate::aggregates::aggregates_from_view(&v, parsed.num_items));
+        let mut index = index2d_from_columns(columns2d_from_parsed(&parsed));
+        index.aggregates = aggregates;
+        Ok(index)
+    }
+
+    /// Per-node aggregate summaries attached to this index, if built with
+    /// [`Index2DBuilder::aggregate_scalar`](crate::Index2DBuilder::aggregate_scalar)
+    /// or [`Index2DBuilder::aggregate_mask`](crate::Index2DBuilder::aggregate_mask).
+    pub fn aggregates(&self) -> Option<&crate::Aggregates> {
+        self.aggregates.as_ref()
+    }
+
+    pub(crate) fn attach_aggregates(&mut self, scalars: Option<&[f64]>, masks: Option<&[u64]>) {
+        if scalars.is_none() && masks.is_none() {
+            return;
+        }
+        self.aggregates = Some(crate::aggregates::aggregates_for_index(
+            self.node_size,
+            &self.level_bounds,
+            &self.indices,
+            scalars,
+            masks,
+        ));
     }
 
     /// Number of indexed items.

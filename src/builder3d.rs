@@ -295,8 +295,11 @@ impl Index3DBuilder {
             });
         }
         self.check_item_bounds()?;
+        self.check_aggregate_counts()?;
         let config = self.config();
-        crate::index3d_f32::build_f32_3(config, self.items)
+        let mut index = crate::index3d_f32::build_f32_3(config, self.items)?;
+        index.attach_aggregates(self.agg_scalars.as_deref(), self.agg_masks.as_deref());
+        Ok(index)
     }
 
     #[cfg(any(feature = "simd", feature = "f32-storage"))]

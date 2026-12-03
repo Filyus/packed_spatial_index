@@ -1,6 +1,7 @@
 use crate::{
+    aggregates::aggregates_from_view,
     f32_storage::{F32ColumnRefs2D, columns2d_from_parsed, write_columns2d},
-    persistence::{LoadError, MetaFields, parse_index},
+    persistence::{LoadError, MetaFields, parse_aggregates, parse_index},
 };
 
 use super::{SimdIndex2DF32, index2d_from_columns};
@@ -35,6 +36,7 @@ impl SimdIndex2DF32 {
             None,
             None,
             &MetaFields::default(),
+            self.aggregates.as_ref(),
         )
         .expect("index-only serialization cannot fail");
     }
@@ -46,8 +48,10 @@ impl SimdIndex2DF32 {
         if payload.is_some() {
             return Err(LoadError::PayloadNotSupported);
         }
-        Ok(Self::from_scalar(index2d_from_columns(
-            columns2d_from_parsed(&parsed),
-        )))
+        let aggregates = parse_aggregates(bytes, parsed.num_nodes, parsed.num_items)?
+            .map(|v| aggregates_from_view(&v, parsed.num_items));
+        let mut index = index2d_from_columns(columns2d_from_parsed(&parsed));
+        index.aggregates = aggregates;
+        Ok(Self::from_scalar(index))
     }
 }

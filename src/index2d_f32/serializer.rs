@@ -132,6 +132,7 @@ impl<'a> Serializer2DF32<'a> {
             record_stride,
             self.prefix_len,
             &self.meta,
+            idx.aggregates.as_ref(),
         )
     }
 }

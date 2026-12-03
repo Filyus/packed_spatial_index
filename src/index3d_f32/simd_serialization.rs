@@ -1,6 +1,7 @@
 use crate::{
+    aggregates::aggregates_from_view,
     f32_storage::{F32ColumnRefs3D, columns3d_from_parsed, write_columns3d},
-    persistence::{LoadError, MetaFields, parse_index},
+    persistence::{LoadError, MetaFields, parse_aggregates, parse_index},
 };
 
 use super::{SimdIndex3DF32, index3d_from_columns};
@@ -33,6 +34,7 @@ impl SimdIndex3DF32 {
             None,
             None,
             &MetaFields::default(),
+            self.aggregates.as_ref(),
         )
         .expect("index-only serialization cannot fail");
     }
@@ -44,8 +46,10 @@ impl SimdIndex3DF32 {
         if payload.is_some() {
             return Err(LoadError::PayloadNotSupported);
         }
-        Ok(Self::from_scalar(index3d_from_columns(
-            columns3d_from_parsed(&parsed),
-        )))
+        let aggregates = parse_aggregates(bytes, parsed.num_nodes, parsed.num_items)?
+            .map(|v| aggregates_from_view(&v, parsed.num_items));
+        let mut index = index3d_from_columns(columns3d_from_parsed(&parsed));
+        index.aggregates = aggregates;
+        Ok(Self::from_scalar(index))
     }
 }

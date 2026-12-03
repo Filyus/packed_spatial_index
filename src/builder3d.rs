@@ -199,9 +199,9 @@ impl Index3DBuilder {
     /// [`aggregate`](crate::Index3D::aggregate) answers count / sum / min / max
     /// over any window exactly. `values.len()` must equal the item count.
     ///
-    /// Aggregates are carried by the f64 indexes ([`Index3D`],
-    /// `SimdIndex3D` and their views) and serialized as
-    /// an optional `AGGR` chunk; the f32-storage outputs ignore them.
+    /// Aggregates are carried by both the f64 and f32 in-memory/view indexes
+    /// ([`Index3D`], `SimdIndex3D`, `Index3DF32`, `SimdIndex3DF32`, and their
+    /// views) and serialized as an optional `AGGR` chunk.
     pub fn aggregate_scalar(mut self, values: &[f64]) -> Self {
         self.agg_scalars = Some(values.to_vec());
         self

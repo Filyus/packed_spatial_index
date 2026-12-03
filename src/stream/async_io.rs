@@ -425,6 +425,10 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
 
     /// Like [`visit_region_async`](Self::visit_region_async), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_region_async<B, Q, F>(
         &self,
         query: &Q,
@@ -441,6 +445,10 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
 
     /// Stream indices intersecting `query` asynchronously with early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_async<B, F>(
         &self,
         query: Box2D,
@@ -635,6 +643,10 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
 
     /// Like [`visit_region_async`](Self::visit_region_async), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_region_async<B, Q, F>(
         &self,
         query: &Q,
@@ -651,6 +663,10 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
 
     /// Stream indices intersecting `query` asynchronously with early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_async<B, F>(
         &self,
         query: Box3D,
@@ -845,6 +861,10 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
 
     /// Like [`visit_region_async`](Self::visit_region_async), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_region_async<B, Q, F>(
         &self,
         query: &Q,
@@ -861,6 +881,10 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
 
     /// Stream indices intersecting `query` asynchronously with early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_async<B, F>(
         &self,
         query: Box2D,
@@ -1055,6 +1079,10 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
 
     /// Like [`visit_region_async`](Self::visit_region_async), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_region_async<B, Q, F>(
         &self,
         query: &Q,
@@ -1071,6 +1099,10 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
 
     /// Stream indices intersecting `query` asynchronously with early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Streaming descent is level-by-level coalesced BFS: `Break` stops
+    /// callback emission and `max_items` charging immediately, while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub async fn try_visit_async<B, F>(
         &self,
         query: Box3D,

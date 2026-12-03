@@ -183,6 +183,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
 
     /// Like [`visit`](Self::visit), but supports early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Note that streaming descent is level-by-level coalesced BFS: the
+    /// matching leaf wave is fetched before callbacks run, so `Break` stops
+    /// callback emission and `max_items` charging immediately while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
         &self,
         query: Box2D,
@@ -282,6 +287,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
 
     /// Like [`search_region_each`](Self::search_region_each), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// As with [`try_visit`](Self::try_visit), streaming descent is
+    /// level-by-level coalesced BFS: `Break` stops callback emission and
+    /// `max_items` charging immediately, while `max_reads` / `max_read_bytes`
+    /// still apply to the coalesced descent.
     pub fn try_search_region_each<B, Q, F>(
         &self,
         query: &Q,
@@ -535,6 +545,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
 
     /// Like [`visit`](Self::visit), but supports early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Note that streaming descent is level-by-level coalesced BFS: the
+    /// matching leaf wave is fetched before callbacks run, so `Break` stops
+    /// callback emission and `max_items` charging immediately while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
         &self,
         query: Box3D,
@@ -623,6 +638,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
 
     /// Like [`search_region_each`](Self::search_region_each), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// As with [`try_visit`](Self::try_visit), streaming descent is
+    /// level-by-level coalesced BFS: `Break` stops callback emission and
+    /// `max_items` charging immediately, while `max_reads` / `max_read_bytes`
+    /// still apply to the coalesced descent.
     pub fn try_search_region_each<B, Q, F>(
         &self,
         query: &Q,
@@ -856,6 +876,11 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
 
     /// Like [`visit`](Self::visit), but supports early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Note that streaming descent is level-by-level coalesced BFS: the
+    /// matching leaf wave is fetched before callbacks run, so `Break` stops
+    /// callback emission and `max_items` charging immediately while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
         &self,
         query: Box2D,
@@ -944,6 +969,11 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
 
     /// Like [`search_region_each`](Self::search_region_each), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// As with [`try_visit`](Self::try_visit), streaming descent is
+    /// level-by-level coalesced BFS: `Break` stops callback emission and
+    /// `max_items` charging immediately, while `max_reads` / `max_read_bytes`
+    /// still apply to the coalesced descent.
     pub fn try_search_region_each<B, Q, F>(
         &self,
         query: &Q,
@@ -1139,6 +1169,11 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
 
     /// Like [`visit`](Self::visit), but supports early exit via
     /// [`ControlFlow::Break`].
+    ///
+    /// Note that streaming descent is level-by-level coalesced BFS: the
+    /// matching leaf wave is fetched before callbacks run, so `Break` stops
+    /// callback emission and `max_items` charging immediately while
+    /// `max_reads` / `max_read_bytes` still apply to the coalesced descent.
     pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
         &self,
         query: Box3D,
@@ -1227,6 +1262,11 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
 
     /// Like [`search_region_each`](Self::search_region_each), but supports
     /// early exit via [`ControlFlow::Break`].
+    ///
+    /// As with [`try_visit`](Self::try_visit), streaming descent is
+    /// level-by-level coalesced BFS: `Break` stops callback emission and
+    /// `max_items` charging immediately, while `max_reads` / `max_read_bytes`
+    /// still apply to the coalesced descent.
     pub fn try_search_region_each<B, Q, F>(
         &self,
         query: &Q,

@@ -12,6 +12,10 @@ All notable changes to this crate are documented here.
   emitted from a subtree accepted by `contains_box` and `covered = false` for
   individually overlap-tested leaves so visitors can skip redundant per-item
   containment checks.
+- **Unordered radius queries on `f32` frontends.** Added `search_within`,
+  `search_within_into`, `search_within_each`, `search_within_any`, and
+  `count_within` to `Index2DF32`, `SimdIndex2DF32`, `SimdIndex2DF32View`,
+  `Index3DF32`, `SimdIndex3DF32`, and `SimdIndex3DF32View`.
 
 ## [0.37.2](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.1...psi-v0.37.2) - 2026-11-27
 

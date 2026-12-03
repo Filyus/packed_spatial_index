@@ -1244,6 +1244,78 @@ impl SimdIndex3DF32 {
         });
         count
     }
+
+    /// Return every item whose rounded `f32` bounding box lies within
+    /// `max_distance` (inclusive, Euclidean) of `query`, in unsorted DFS order.
+    ///
+    /// Because stored boxes are rounded outward to `f32`, this returns a
+    /// conservative superset of the exact `f64` answer. Use
+    /// [`search_within_into`](Self::search_within_into) or
+    /// [`search_within_each`](Self::search_within_each) to avoid allocating a
+    /// `Vec` per call.
+    pub fn search_within(&self, query: Box3D, max_distance: f64) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.search_within_into(query, max_distance, &mut out);
+        out
+    }
+
+    /// [`search_within`](Self::search_within) into a reused buffer (cleared
+    /// first).
+    pub fn search_within_into(&self, query: Box3D, max_distance: f64, out: &mut Vec<usize>) {
+        out.clear();
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::collect_within_switched(
+            self,
+            query,
+            max_distance,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            |index| out.push(index),
+        );
+    }
+
+    /// Visit every item within `max_distance` of `query` without collecting a
+    /// result `Vec`. Return [`ControlFlow::Break`] for early exit.
+    pub fn search_within_each<B, F>(
+        &self,
+        query: Box3D,
+        max_distance: f64,
+        visitor: F,
+    ) -> ControlFlow<B>
+    where
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::within_core(
+            self,
+            query,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            visitor,
+        )
+    }
+
+    /// Return `true` when at least one item lies within `max_distance` of
+    /// `query`.
+    pub fn search_within_any(&self, query: Box3D, max_distance: f64) -> bool {
+        crate::join::any_within_core(self, query, crate::join::DistanceTest::new(max_distance))
+    }
+
+    /// Count the items within `max_distance` of `query` without collecting
+    /// them.
+    pub fn count_within(&self, query: Box3D, max_distance: f64) -> usize {
+        let mut count = 0usize;
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::collect_within_switched(
+            self,
+            query,
+            max_distance,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            |_| count += 1,
+        );
+        count
+    }
     /// Build the SIMD frontend by moving the columns out of the native f32 build.
     pub(crate) fn from_scalar(s: Index3DF32) -> Self {
         Self {
@@ -2505,6 +2577,78 @@ impl<'a> SimdIndex3DF32View<'a> {
         });
         count
     }
+
+    /// Return every item whose rounded `f32` bounding box lies within
+    /// `max_distance` (inclusive, Euclidean) of `query`, in unsorted DFS order.
+    ///
+    /// Because stored boxes are rounded outward to `f32`, this returns a
+    /// conservative superset of the exact `f64` answer. Use
+    /// [`search_within_into`](Self::search_within_into) or
+    /// [`search_within_each`](Self::search_within_each) to avoid allocating a
+    /// `Vec` per call.
+    pub fn search_within(&self, query: Box3D, max_distance: f64) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.search_within_into(query, max_distance, &mut out);
+        out
+    }
+
+    /// [`search_within`](Self::search_within) into a reused buffer (cleared
+    /// first).
+    pub fn search_within_into(&self, query: Box3D, max_distance: f64, out: &mut Vec<usize>) {
+        out.clear();
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::collect_within_switched(
+            self,
+            query,
+            max_distance,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            |index| out.push(index),
+        );
+    }
+
+    /// Visit every item within `max_distance` of `query` without collecting a
+    /// result `Vec`. Return [`ControlFlow::Break`] for early exit.
+    pub fn search_within_each<B, F>(
+        &self,
+        query: Box3D,
+        max_distance: f64,
+        visitor: F,
+    ) -> ControlFlow<B>
+    where
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::within_core(
+            self,
+            query,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            visitor,
+        )
+    }
+
+    /// Return `true` when at least one item lies within `max_distance` of
+    /// `query`.
+    pub fn search_within_any(&self, query: Box3D, max_distance: f64) -> bool {
+        crate::join::any_within_core(self, query, crate::join::DistanceTest::new(max_distance))
+    }
+
+    /// Count the items within `max_distance` of `query` without collecting
+    /// them.
+    pub fn count_within(&self, query: Box3D, max_distance: f64) -> usize {
+        let mut count = 0usize;
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::collect_within_switched(
+            self,
+            query,
+            max_distance,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            |_| count += 1,
+        );
+        count
+    }
     /// Borrow a zero-copy view over f32-format 3D `PSINDEX` bytes.
     pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, LoadError> {
         let (parsed, payload) = parse_index(bytes, 3, 4)?;
@@ -3295,6 +3439,78 @@ impl Index3DF32 {
             count += 1;
             ControlFlow::Continue(())
         });
+        count
+    }
+
+    /// Return every item whose rounded `f32` bounding box lies within
+    /// `max_distance` (inclusive, Euclidean) of `query`, in unsorted DFS order.
+    ///
+    /// Because stored boxes are rounded outward to `f32`, this returns a
+    /// conservative superset of the exact `f64` answer. Use
+    /// [`search_within_into`](Self::search_within_into) or
+    /// [`search_within_each`](Self::search_within_each) to avoid allocating a
+    /// `Vec` per call.
+    pub fn search_within(&self, query: Box3D, max_distance: f64) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.search_within_into(query, max_distance, &mut out);
+        out
+    }
+
+    /// [`search_within`](Self::search_within) into a reused buffer (cleared
+    /// first).
+    pub fn search_within_into(&self, query: Box3D, max_distance: f64, out: &mut Vec<usize>) {
+        out.clear();
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::collect_within_switched(
+            self,
+            query,
+            max_distance,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            |index| out.push(index),
+        );
+    }
+
+    /// Visit every item within `max_distance` of `query` without collecting a
+    /// result `Vec`. Return [`ControlFlow::Break`] for early exit.
+    pub fn search_within_each<B, F>(
+        &self,
+        query: Box3D,
+        max_distance: f64,
+        visitor: F,
+    ) -> ControlFlow<B>
+    where
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::within_core(
+            self,
+            query,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            visitor,
+        )
+    }
+
+    /// Return `true` when at least one item lies within `max_distance` of
+    /// `query`.
+    pub fn search_within_any(&self, query: Box3D, max_distance: f64) -> bool {
+        crate::join::any_within_core(self, query, crate::join::DistanceTest::new(max_distance))
+    }
+
+    /// Count the items within `max_distance` of `query` without collecting
+    /// them.
+    pub fn count_within(&self, query: Box3D, max_distance: f64) -> usize {
+        let mut count = 0usize;
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::join::collect_within_switched(
+            self,
+            query,
+            max_distance,
+            crate::join::DistanceTest::new(max_distance),
+            &mut stack,
+            |_| count += 1,
+        );
         count
     }
     /// Build a compact index over each triangle's bounding box.
@@ -4101,5 +4317,75 @@ mod tests {
                 .is_empty()
         );
         assert!(workspace.results().is_empty());
+    }
+
+    #[test]
+    fn search_within_family_matches_f64_on_all_3d_f32_frontends() {
+        let mut boxes = Vec::new();
+        for gz in 0..4 {
+            for gy in 0..4 {
+                for gx in 0..4 {
+                    let x = gx as f64 * 10.0;
+                    let y = gy as f64 * 10.0;
+                    let z = gz as f64 * 10.0;
+                    boxes.push(Box3D::new(x, y, z, x + 2.0, y + 2.0, z + 2.0));
+                }
+            }
+        }
+
+        let mut b_f64 = Index3DBuilder::new(boxes.len()).node_size(4);
+        let mut b_f32 = Index3DBuilder::new(boxes.len()).node_size(4);
+        let mut b_simd = Index3DBuilder::new(boxes.len()).node_size(4);
+        for &bx in &boxes {
+            b_f64.add(bx);
+            b_f32.add(bx);
+            b_simd.add(bx);
+        }
+        let idx64 = b_f64.finish().unwrap();
+        let idx32 = b_f32.finish_f32().unwrap();
+        let simd32 = b_simd.finish_simd_f32().unwrap();
+        let bytes = simd32.to_bytes();
+        let view32 = SimdIndex3DF32View::from_bytes(&bytes).unwrap();
+
+        let query = Box3D::new(8.0, 8.0, 8.0, 22.0, 22.0, 22.0);
+        for radius in [0.0, 5.0, 15.0] {
+            let mut expected = idx64.search_within(query, radius);
+            expected.sort_unstable();
+
+            for mut hits in [
+                idx32.search_within(query, radius),
+                simd32.search_within(query, radius),
+                view32.search_within(query, radius),
+            ] {
+                hits.sort_unstable();
+                assert_eq!(hits, expected, "radius {radius}");
+            }
+
+            let mut buf = vec![999];
+            idx32.search_within_into(query, radius, &mut buf);
+            buf.sort_unstable();
+            assert_eq!(buf, expected);
+
+            let mut visited = Vec::new();
+            let _ = simd32.search_within_each(query, radius, |i| {
+                visited.push(i);
+                ControlFlow::<()>::Continue(())
+            });
+            visited.sort_unstable();
+            assert_eq!(visited, expected);
+
+            assert_eq!(idx32.search_within_any(query, radius), !expected.is_empty());
+            assert_eq!(
+                simd32.search_within_any(query, radius),
+                !expected.is_empty()
+            );
+            assert_eq!(
+                view32.search_within_any(query, radius),
+                !expected.is_empty()
+            );
+            assert_eq!(idx32.count_within(query, radius), expected.len());
+            assert_eq!(simd32.count_within(query, radius), expected.len());
+            assert_eq!(view32.count_within(query, radius), expected.len());
+        }
     }
 }

@@ -34,6 +34,13 @@ All notable changes to this crate are documented here.
   `SimdIndex2DF32View`, `Index3DF32`, `SimdIndex3DF32`, and
   `SimdIndex3DF32View`.
 
+### Persistence
+
+- **Early-exit streaming visitors.** Added `try_visit`,
+  `try_search_region_each`, and (under `async`) `try_visit_async` and
+  `try_visit_region_async` returning `Result<ControlFlow<B>, StreamError>` on
+  `StreamIndex2D`, `StreamIndex3D`, `StreamIndex2DF32`, and `StreamIndex3DF32`.
+
 ## [0.37.2](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.1...psi-v0.37.2) - 2026-11-27
 
 ### Search

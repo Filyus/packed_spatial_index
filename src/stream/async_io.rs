@@ -1,10 +1,13 @@
 use std::io;
+use std::ops::ControlFlow;
 
 use crate::estimate::{Estimate, box_fraction_2d, box_fraction_3d};
 use crate::geometry::{Box2D, Box3D, Overlaps2D, Overlaps3D};
 use crate::persistence::SUPERBLOCK_LEN;
 
-use super::core::{EstimateMachine, EstimateStep, TraverseMachine, TraverseStep, emit_leaf_ids};
+use super::core::{
+    EstimateMachine, EstimateStep, TraverseMachine, TraverseStep, emit_leaf_ids, emit_leaf_ids_try,
+};
 use super::limits::{Budget, COALESCE_GAP_BYTES};
 use super::open::{OpenBytes, OpenStep, head_len, plan_open};
 use super::payload::{PayloadsMachine, PrefixesMachine, RankPayloadsMachine, WaveMachine};
@@ -225,6 +228,23 @@ impl<R: AsyncRangeReader> StreamCore<R> {
         emit_leaf_ids(&survivors, &indices, self.num_items, &mut budget, emit)
     }
 
+    pub(crate) async fn try_visit_ids_async<B, O, F>(
+        &self,
+        overlaps: O,
+        emit: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        O: Fn(&[u8]) -> bool,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        let mut budget = Budget::new(self.limits);
+        let Some((survivors, indices)) = self.traverse_leaves_async(overlaps, &mut budget).await?
+        else {
+            return Ok(ControlFlow::Continue(()));
+        };
+        emit_leaf_ids_try(&survivors, &indices, self.num_items, &mut budget, emit)
+    }
+
     /// Async counterpart of [`search_payloads_each`](StreamCore::search_payloads_each).
     pub(crate) async fn search_payloads_each_async<O, F>(
         &self,
@@ -400,6 +420,37 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
     {
         self.core
             .visit_ids_async(|r| query.overlaps_box(parse_box2d(r)), visitor)
+            .await
+    }
+
+    /// Like [`visit_region_async`](Self::visit_region_async), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub async fn try_visit_region_async<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps2D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| query.overlaps_box(parse_box2d(r)), visitor)
+            .await
+    }
+
+    /// Stream indices intersecting `query` asynchronously with early exit via
+    /// [`ControlFlow::Break`].
+    pub async fn try_visit_async<B, F>(
+        &self,
+        query: Box2D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| parse_box2d(r).overlaps(query), visitor)
             .await
     }
 
@@ -582,6 +633,37 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
             .await
     }
 
+    /// Like [`visit_region_async`](Self::visit_region_async), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub async fn try_visit_region_async<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps3D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| query.overlaps_box(parse_box3d(r)), visitor)
+            .await
+    }
+
+    /// Stream indices intersecting `query` asynchronously with early exit via
+    /// [`ControlFlow::Break`].
+    pub async fn try_visit_async<B, F>(
+        &self,
+        query: Box3D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| parse_box3d(r).overlaps(query), visitor)
+            .await
+    }
+
     /// Collect the indices of every item whose box overlaps the region `query`.
     pub async fn search_region_async<Q: Overlaps3D>(
         &self,
@@ -761,6 +843,37 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
             .await
     }
 
+    /// Like [`visit_region_async`](Self::visit_region_async), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub async fn try_visit_region_async<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps2D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| query.overlaps_box(parse_box2d_f32(r)), visitor)
+            .await
+    }
+
+    /// Stream indices intersecting `query` asynchronously with early exit via
+    /// [`ControlFlow::Break`].
+    pub async fn try_visit_async<B, F>(
+        &self,
+        query: Box2D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| parse_box2d_f32(r).overlaps(query), visitor)
+            .await
+    }
+
     /// Collect the indices of every item whose box overlaps the region `query`.
     pub async fn search_region_async<Q: Overlaps2D>(
         &self,
@@ -937,6 +1050,37 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
     {
         self.core
             .visit_ids_async(|r| query.overlaps_box(parse_box3d_f32(r)), visitor)
+            .await
+    }
+
+    /// Like [`visit_region_async`](Self::visit_region_async), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub async fn try_visit_region_async<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps3D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| query.overlaps_box(parse_box3d_f32(r)), visitor)
+            .await
+    }
+
+    /// Stream indices intersecting `query` asynchronously with early exit via
+    /// [`ControlFlow::Break`].
+    pub async fn try_visit_async<B, F>(
+        &self,
+        query: Box3D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids_async(|r| parse_box3d_f32(r).overlaps(query), visitor)
             .await
     }
 

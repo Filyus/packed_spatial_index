@@ -1,4 +1,5 @@
 use std::io;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use crate::estimate::{Estimate, subtree_leaf_range};
@@ -575,15 +576,31 @@ pub(super) fn emit_leaf_ids<F: FnMut(usize)>(
     budget: &mut Budget,
     mut emit: F,
 ) -> Result<(), StreamError> {
+    let _ = emit_leaf_ids_try(survivors, indices, num_items, budget, |id| {
+        emit(id);
+        ControlFlow::<()>::Continue(())
+    })?;
+    Ok(())
+}
+
+pub(super) fn emit_leaf_ids_try<B, F: FnMut(usize) -> ControlFlow<B>>(
+    survivors: &[usize],
+    indices: &[u8],
+    num_items: usize,
+    budget: &mut Budget,
+    mut emit: F,
+) -> Result<ControlFlow<B>, StreamError> {
     for i in 0..survivors.len() {
         let id = read_index(indices, i)?;
         if id >= num_items {
             return Err(StreamError::Format(LoadError::InvalidTree));
         }
         budget.charge_item()?;
-        emit(id);
+        if let ControlFlow::Break(b) = emit(id) {
+            return Ok(ControlFlow::Break(b));
+        }
     }
-    Ok(())
+    Ok(ControlFlow::Continue(()))
 }
 
 impl<R: RangeReader> StreamCore<R> {
@@ -748,6 +765,18 @@ impl<R: RangeReader> StreamCore<R> {
         O: Fn(&[u8]) -> bool,
         L: FnOnce(&[usize], &[u8], &mut Budget) -> Result<(), StreamError>,
     {
+        let _ = self.traverse_try(overlaps, |survivors, indices, budget| {
+            leaf(survivors, indices, budget)?;
+            Ok(ControlFlow::<()>::Continue(()))
+        })?;
+        Ok(())
+    }
+
+    fn traverse_try<B, O, L>(&self, overlaps: O, leaf: L) -> Result<ControlFlow<B>, StreamError>
+    where
+        O: Fn(&[u8]) -> bool,
+        L: FnOnce(&[usize], &[u8], &mut Budget) -> Result<ControlFlow<B>, StreamError>,
+    {
         let mut budget = Budget::new(self.limits);
         let mut scratch = Vec::new();
         let mut machine = TraverseMachine::new(self, overlaps);
@@ -761,7 +790,7 @@ impl<R: RangeReader> StreamCore<R> {
             }
         };
         if !found {
-            return Ok(());
+            return Ok(ControlFlow::Continue(()));
         }
         let (survivors, indices) = machine.into_leaves();
         leaf(&survivors, &indices, &mut budget)
@@ -804,6 +833,20 @@ impl<R: RangeReader> StreamCore<R> {
     {
         self.traverse(overlaps, |survivors, indices, budget| {
             emit_leaf_ids(survivors, indices, self.num_items, budget, visit)
+        })
+    }
+
+    pub(crate) fn try_visit_ids<B, O, F>(
+        &self,
+        overlaps: O,
+        visit: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        O: Fn(&[u8]) -> bool,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.traverse_try(overlaps, |survivors, indices, budget| {
+            emit_leaf_ids_try(survivors, indices, self.num_items, budget, visit)
         })
     }
 

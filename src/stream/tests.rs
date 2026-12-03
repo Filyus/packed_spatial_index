@@ -3005,3 +3005,91 @@ fn prefix_len_zero_with_prefix_section_reads_no_prefixes() {
         assert_eq!(a.core.reader.waves.get(), 3);
     }
 }
+
+#[test]
+fn try_visit_and_try_search_region_each_support_control_flow() {
+    use std::ops::ControlFlow;
+
+    let (_, bytes) = random_owned(200, 0x75901);
+    let full = Box2D::new(-1.0, -1.0, 2000.0, 2000.0);
+
+    // Stopping early stays within max_items even when total hits exceed it.
+    let stream = StreamIndex2D::open_with_limits(
+        SliceReader::new(bytes.clone()),
+        StreamLimits {
+            max_items: Some(5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let mut seen = 0usize;
+    let res = stream
+        .try_visit(full, |id| {
+            seen += 1;
+            if seen == 5 {
+                ControlFlow::Break(id)
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    assert!(matches!(res, ControlFlow::Break(_)));
+    assert_eq!(seen, 5);
+
+    let mut seen_region = 0usize;
+    let res_region = stream
+        .try_search_region_each(&full, |id| {
+            seen_region += 1;
+            if seen_region == 3 {
+                ControlFlow::Break(id)
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    assert!(matches!(res_region, ControlFlow::Break(_)));
+    assert_eq!(seen_region, 3);
+
+    // Empty match returns Continue(()).
+    let miss = Box2D::new(50_000.0, 50_000.0, 50_001.0, 50_001.0);
+    let res_miss = stream.try_visit(miss, ControlFlow::Break).unwrap();
+    assert_eq!(res_miss, ControlFlow::Continue(()));
+
+    #[cfg(feature = "async")]
+    {
+        let astream = pollster::block_on(StreamIndex2D::open_with_limits_async(
+            AsyncSlice(bytes),
+            StreamLimits {
+                max_items: Some(4),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        let mut aseen = 0usize;
+        let ares = pollster::block_on(astream.try_visit_async(full, |id| {
+            aseen += 1;
+            if aseen == 4 {
+                ControlFlow::Break(id)
+            } else {
+                ControlFlow::Continue(())
+            }
+        }))
+        .unwrap();
+        assert!(matches!(ares, ControlFlow::Break(_)));
+        assert_eq!(aseen, 4);
+
+        let mut aseen_r = 0usize;
+        let ares_r = pollster::block_on(astream.try_visit_region_async(&full, |id| {
+            aseen_r += 1;
+            if aseen_r == 2 {
+                ControlFlow::Break(id)
+            } else {
+                ControlFlow::Continue(())
+            }
+        }))
+        .unwrap();
+        assert!(matches!(ares_r, ControlFlow::Break(_)));
+        assert_eq!(aseen_r, 2);
+    }
+}

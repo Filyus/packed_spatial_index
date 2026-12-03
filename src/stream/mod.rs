@@ -21,6 +21,8 @@
 //! at untrusted data. Available behind the `stream` feature. See [`RangeReader`]
 //! for implementing a remote (e.g. HTTP range) source.
 
+use std::ops::ControlFlow;
+
 use crate::estimate::{Estimate, box_fraction_2d, box_fraction_3d};
 use crate::geometry::{Box2D, Box3D, Overlaps2D, Overlaps3D};
 use crate::persistence::{read_f32_le_unchecked, read_f64_le_unchecked};
@@ -179,6 +181,17 @@ impl<R: RangeReader> StreamIndex2D<R> {
             .visit_ids(|record| parse_box2d(record).overlaps(query), visitor)
     }
 
+    /// Like [`visit`](Self::visit), but supports early exit via
+    /// [`ControlFlow::Break`].
+    pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
+        &self,
+        query: Box2D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError> {
+        self.core
+            .try_visit_ids(|record| parse_box2d(record).overlaps(query), visitor)
+    }
+
     /// Return the number of items overlapping `query`.
     ///
     /// Counts during the traversal, so no result `Vec` is built; the tree reads
@@ -265,6 +278,21 @@ impl<R: RangeReader> StreamIndex2D<R> {
     {
         self.core
             .visit_ids(|record| query.overlaps_box(parse_box2d(record)), visitor)
+    }
+
+    /// Like [`search_region_each`](Self::search_region_each), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub fn try_search_region_each<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps2D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids(|record| query.overlaps_box(parse_box2d(record)), visitor)
     }
 
     /// Collect the indices of every item whose box overlaps the region `query`.
@@ -505,6 +533,17 @@ impl<R: RangeReader> StreamIndex3D<R> {
             .visit_ids(|record| parse_box3d(record).overlaps(query), visitor)
     }
 
+    /// Like [`visit`](Self::visit), but supports early exit via
+    /// [`ControlFlow::Break`].
+    pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
+        &self,
+        query: Box3D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError> {
+        self.core
+            .try_visit_ids(|record| parse_box3d(record).overlaps(query), visitor)
+    }
+
     /// Return the number of items overlapping `query`.
     ///
     /// Counts during the traversal, so no result `Vec` is built; the tree reads
@@ -580,6 +619,21 @@ impl<R: RangeReader> StreamIndex3D<R> {
     {
         self.core
             .visit_ids(|record| query.overlaps_box(parse_box3d(record)), visitor)
+    }
+
+    /// Like [`search_region_each`](Self::search_region_each), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub fn try_search_region_each<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps3D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core
+            .try_visit_ids(|record| query.overlaps_box(parse_box3d(record)), visitor)
     }
 
     /// Collect the indices of every item whose box overlaps the region `query`.
@@ -800,6 +854,17 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
             .visit_ids(|r| parse_box2d_f32(r).overlaps(query), visitor)
     }
 
+    /// Like [`visit`](Self::visit), but supports early exit via
+    /// [`ControlFlow::Break`].
+    pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
+        &self,
+        query: Box2D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError> {
+        self.core
+            .try_visit_ids(|r| parse_box2d_f32(r).overlaps(query), visitor)
+    }
+
     /// Return the number of items overlapping `query`.
     ///
     /// Counts during the traversal, so no result `Vec` is built; the tree reads
@@ -872,6 +937,23 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
         F: FnMut(usize),
     {
         self.core.visit_ids(
+            |record| query.overlaps_box(parse_box2d_f32(record)),
+            visitor,
+        )
+    }
+
+    /// Like [`search_region_each`](Self::search_region_each), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub fn try_search_region_each<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps2D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core.try_visit_ids(
             |record| query.overlaps_box(parse_box2d_f32(record)),
             visitor,
         )
@@ -1055,6 +1137,17 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
             .visit_ids(|r| parse_box3d_f32(r).overlaps(query), visitor)
     }
 
+    /// Like [`visit`](Self::visit), but supports early exit via
+    /// [`ControlFlow::Break`].
+    pub fn try_visit<B, F: FnMut(usize) -> ControlFlow<B>>(
+        &self,
+        query: Box3D,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError> {
+        self.core
+            .try_visit_ids(|r| parse_box3d_f32(r).overlaps(query), visitor)
+    }
+
     /// Return the number of items overlapping `query`.
     ///
     /// Counts during the traversal, so no result `Vec` is built; the tree reads
@@ -1127,6 +1220,23 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
         F: FnMut(usize),
     {
         self.core.visit_ids(
+            |record| query.overlaps_box(parse_box3d_f32(record)),
+            visitor,
+        )
+    }
+
+    /// Like [`search_region_each`](Self::search_region_each), but supports
+    /// early exit via [`ControlFlow::Break`].
+    pub fn try_search_region_each<B, Q, F>(
+        &self,
+        query: &Q,
+        visitor: F,
+    ) -> Result<ControlFlow<B>, StreamError>
+    where
+        Q: Overlaps3D,
+        F: FnMut(usize) -> ControlFlow<B>,
+    {
+        self.core.try_visit_ids(
             |record| query.overlaps_box(parse_box3d_f32(record)),
             visitor,
         )

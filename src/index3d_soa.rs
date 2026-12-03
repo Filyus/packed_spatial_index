@@ -1230,6 +1230,19 @@ impl SimdIndex3D {
         ))
     }
 
+    /// Fold node aggregates over an arbitrary [`Overlaps3D`](crate::Overlaps3D)
+    /// region. Subtrees accepted by `contains_box` fold in O(1); returns `None`
+    /// if this index was built without aggregates.
+    pub fn aggregate_region<Q: Overlaps3D>(&self, region: Q) -> Option<Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(aggregate_region_core(
+            self,
+            agg,
+            |node| region.overlaps_box(node),
+            |node| region.contains_box(node),
+        ))
+    }
+
     /// Return every unordered pair of distinct items within this index whose
     /// boxes lie within `max_distance` of each other, each pair exactly once. See
     /// [`Index2D::pairs_within`](crate::Index2D::pairs_within).
@@ -3011,6 +3024,19 @@ impl<'a> SimdIndex3DView<'a> {
             agg,
             |node| node.overlaps(query),
             |node| query.contains(node),
+        ))
+    }
+
+    /// Fold node aggregates over an arbitrary [`Overlaps3D`](crate::Overlaps3D)
+    /// region. Subtrees accepted by `contains_box` fold in O(1); returns `None`
+    /// if this index was built without aggregates.
+    pub fn aggregate_region<Q: Overlaps3D>(&self, region: Q) -> Option<Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(aggregate_region_core(
+            self,
+            agg,
+            |node| region.overlaps_box(node),
+            |node| region.contains_box(node),
         ))
     }
 

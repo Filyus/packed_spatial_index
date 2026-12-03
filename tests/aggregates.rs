@@ -447,3 +447,133 @@ fn aggregate_3d_round_trip() {
         assert_eq!(view.aggregate(window), want);
     }
 }
+
+#[test]
+fn aggregate_region_2d_and_3d_matches_manual_fold() {
+    let mut rng = StdRng::seed_from_u64(77);
+    let items2 = random_boxes_2d(&mut rng, 200);
+    let scalars2: Vec<f64> = (0..items2.len()).map(|i| (i as f64) * 1.5 - 50.0).collect();
+    let masks2: Vec<u64> = (0..items2.len()).map(|i| 1u64 << (i % 16)).collect();
+
+    let mut b2 = Index2DBuilder::new(items2.len()).node_size(4);
+    for &b in &items2 {
+        b2.add(b);
+    }
+    let idx2 = b2
+        .aggregate_scalar(&scalars2)
+        .aggregate_mask(&masks2)
+        .finish()
+        .unwrap();
+    let bytes2 = idx2.to_bytes();
+    let view2 = Index2DView::from_bytes(&bytes2).unwrap();
+
+    let tri = packed_spatial_index::Triangle2D::new([10.0, 10.0], [85.0, 15.0], [30.0, 90.0]);
+    let hs2 = packed_spatial_index::HalfSpace2D::new(1.0, 1.0, -80.0);
+
+    let fold_expected = |hits: &[usize], scalars: &[f64], masks: &[u64]| -> Aggregate {
+        if hits.is_empty() {
+            return Aggregate {
+                count: 0,
+                sum: None,
+                min: None,
+                max: None,
+                mask: None,
+            };
+        }
+        let mut sum = 0.0;
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        let mut mask = 0u64;
+        for &id in hits {
+            let v = scalars[id];
+            sum += v;
+            min = min.min(v);
+            max = max.max(v);
+            mask |= masks[id];
+        }
+        Aggregate {
+            count: hits.len() as u64,
+            sum: Some(sum),
+            min: Some(min),
+            max: Some(max),
+            mask: Some(mask),
+        }
+    };
+
+    let assert_agg_close = |got: Aggregate, want: Aggregate| {
+        assert_eq!(got.count, want.count);
+        assert_eq!(got.min, want.min);
+        assert_eq!(got.max, want.max);
+        assert_eq!(got.mask, want.mask);
+        match (got.sum, want.sum) {
+            (Some(a), Some(b)) => assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0)),
+            (None, None) => {}
+            _ => panic!("sum presence mismatch: {got:?} vs {want:?}"),
+        }
+    };
+
+    let want_tri = fold_expected(&idx2.search(&tri), &scalars2, &masks2);
+    assert_agg_close(idx2.aggregate_region(tri).unwrap(), want_tri);
+    assert_agg_close(view2.aggregate_region(tri).unwrap(), want_tri);
+
+    let want_hs2 = fold_expected(&idx2.search(&hs2), &scalars2, &masks2);
+    assert_agg_close(idx2.aggregate_region(hs2).unwrap(), want_hs2);
+    assert_agg_close(view2.aggregate_region(hs2).unwrap(), want_hs2);
+
+    #[cfg(feature = "simd")]
+    {
+        let mut sb2 = Index2DBuilder::new(items2.len()).node_size(4);
+        for &b in &items2 {
+            sb2.add(b);
+        }
+        let simd2 = sb2
+            .aggregate_scalar(&scalars2)
+            .aggregate_mask(&masks2)
+            .finish_simd()
+            .unwrap();
+        let sbytes2 = simd2.to_bytes();
+        let sview2 = packed_spatial_index::SimdIndex2DView::from_bytes(&sbytes2).unwrap();
+        assert_agg_close(simd2.aggregate_region(tri).unwrap(), want_tri);
+        assert_agg_close(sview2.aggregate_region(tri).unwrap(), want_tri);
+        assert_agg_close(simd2.aggregate_region(hs2).unwrap(), want_hs2);
+        assert_agg_close(sview2.aggregate_region(hs2).unwrap(), want_hs2);
+    }
+
+    // 3D
+    let items3 = random_boxes_3d(&mut rng, 150);
+    let scalars3: Vec<f64> = (0..items3.len()).map(|i| (i as f64) * 2.0).collect();
+    let masks3: Vec<u64> = (0..items3.len()).map(|i| 1u64 << (i % 12)).collect();
+    let mut b3 = Index3DBuilder::new(items3.len()).node_size(4);
+    for &b in &items3 {
+        b3.add(b);
+    }
+    let idx3 = b3
+        .aggregate_scalar(&scalars3)
+        .aggregate_mask(&masks3)
+        .finish()
+        .unwrap();
+    let bytes3 = idx3.to_bytes();
+    let view3 = Index3DView::from_bytes(&bytes3).unwrap();
+
+    let hs3 = packed_spatial_index::HalfSpace3D::new(1.0, 1.0, 1.0, -100.0);
+    let want_hs3 = fold_expected(&idx3.search(&hs3), &scalars3, &masks3);
+    assert_agg_close(idx3.aggregate_region(hs3).unwrap(), want_hs3);
+    assert_agg_close(view3.aggregate_region(hs3).unwrap(), want_hs3);
+
+    #[cfg(feature = "simd")]
+    {
+        let mut sb3 = Index3DBuilder::new(items3.len()).node_size(4);
+        for &b in &items3 {
+            sb3.add(b);
+        }
+        let simd3 = sb3
+            .aggregate_scalar(&scalars3)
+            .aggregate_mask(&masks3)
+            .finish_simd()
+            .unwrap();
+        let sbytes3 = simd3.to_bytes();
+        let sview3 = packed_spatial_index::SimdIndex3DView::from_bytes(&sbytes3).unwrap();
+        assert_agg_close(simd3.aggregate_region(hs3).unwrap(), want_hs3);
+        assert_agg_close(sview3.aggregate_region(hs3).unwrap(), want_hs3);
+    }
+}

@@ -19,6 +19,10 @@ All notable changes to this crate are documented here.
 - **Count estimation on `f32` frontends.** Added `estimate_count(query, stop_level)`
   to `Index2DF32`, `SimdIndex2DF32`, `SimdIndex2DF32View`, `Index3DF32`,
   `SimdIndex3DF32`, and `SimdIndex3DF32View`.
+- **Region aggregate queries.** Added `aggregate_region(region)` accepting any
+  `Overlaps2D` / `Overlaps3D` region across all aggregate-bearing frontends
+  (`Index2D`/`3D`, `SimdIndex2D`/`3D`, and their views), folding covered
+  subtrees in O(1).
 
 ## [0.37.2](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.1...psi-v0.37.2) - 2026-11-27
 

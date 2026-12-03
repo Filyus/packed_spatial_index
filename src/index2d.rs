@@ -1580,6 +1580,24 @@ impl Index2D {
         ))
     }
 
+    /// Fold node aggregates over an arbitrary [`Overlaps2D`](crate::Overlaps2D)
+    /// region (such as [`Triangle2D`](crate::Triangle2D),
+    /// [`ConvexPolygon2D`](crate::ConvexPolygon2D), [`HalfSpace2D`](crate::HalfSpace2D),
+    /// [`Capsule2D`](crate::Capsule2D), or a custom region).
+    ///
+    /// Subtrees whose bounding box passes `contains_box` contribute their
+    /// stored node summary in O(1); only nodes cut by the region boundary
+    /// descend. Returns `None` if this index was built without aggregates.
+    pub fn aggregate_region<Q: crate::geometry::Overlaps2D>(&self, region: Q) -> Option<Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(aggregate_region_core(
+            self,
+            agg,
+            |node| region.overlaps_box(node),
+            |node| region.contains_box(node),
+        ))
+    }
+
     /// Return every unordered pair of distinct items within this index whose
     /// boxes lie within `max_distance` of each other, each pair exactly once. See
     /// [`Index2D::join_within`] for the distance semantics and
@@ -2510,6 +2528,24 @@ impl<'a> Index2DView<'a> {
             agg,
             |node| node.overlaps(query),
             |node| query.contains(node),
+        ))
+    }
+
+    /// Fold node aggregates over an arbitrary [`Overlaps2D`](crate::Overlaps2D)
+    /// region (such as [`Triangle2D`](crate::Triangle2D),
+    /// [`ConvexPolygon2D`](crate::ConvexPolygon2D), [`HalfSpace2D`](crate::HalfSpace2D),
+    /// [`Capsule2D`](crate::Capsule2D), or a custom region).
+    ///
+    /// Subtrees whose bounding box passes `contains_box` contribute their
+    /// stored node summary in O(1); only nodes cut by the region boundary
+    /// descend. Returns `None` if this index was built without aggregates.
+    pub fn aggregate_region<Q: crate::geometry::Overlaps2D>(&self, region: Q) -> Option<Aggregate> {
+        let agg = self.aggregates.as_ref()?;
+        Some(aggregate_region_core(
+            self,
+            agg,
+            |node| region.overlaps_box(node),
+            |node| region.contains_box(node),
         ))
     }
 

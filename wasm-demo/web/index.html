@@ -12,77 +12,103 @@
   </head>
   <body>
     <main id="app">
+      <header class="demo-header">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <div class="brand-copy">
+          <p class="eyebrow">RUST · WEBASSEMBLY PLAYGROUND</p>
+          <h1>Packed spatial index</h1>
+          <p>Explore range, proximity, ray and aggregate queries in 2D and 3D.</p>
+        </div>
+        <div class="header-tag"><span class="live-dot"></span> Interactive demo</div>
+      </header>
+
       <section class="toolbar" aria-label="Index controls">
-        <label class="items-control">
-          Items
-          <input id="pointCount" type="number" min="1000" step="1000" value="50000" />
-        </label>
-        <label class="short-control">
-          Dimension
-          <select id="dimension">
-            <option value="2d" selected>2D</option>
-            <option value="3d">3D</option>
+        <div class="control-panel">
+          <div class="panel-heading"><span>01</span> Scene</div>
+          <div class="control-grid scene-controls">
+            <label class="items-control">Items
+              <input id="pointCount" type="number" min="1000" step="1000" value="50000" />
+            </label>
+            <label>Dimension
+              <select id="dimension"><option value="2d">2D</option><option value="3d" selected>3D volume</option></select>
+            </label>
+            <label>Geometry
+              <select id="geometry"><option value="boxes" selected>Boxes</option><option value="points">Points</option></select>
+            </label>
+            <label class="distribution-control">Distribution
+              <select id="distribution"><option value="uniform" selected>Uniform</option><option value="clustered">Clustered</option></select>
+            </label>
+          </div>
+        </div>
+
+        <div class="control-panel query-panel">
+          <div class="panel-heading"><span>02</span> Query</div>
+          <div class="field-group">
+            <span class="field-label">Operation</span>
+            <div class="mode-tabs" id="modeTabs" role="tablist" aria-label="Query operation">
+              <button type="button" role="tab" class="mode-tab is-active" data-mode="range" aria-selected="true">Range</button>
+              <button type="button" role="tab" class="mode-tab" data-mode="nearest" aria-selected="false">Nearest</button>
+              <button type="button" role="tab" class="mode-tab" data-mode="within" aria-selected="false">Within</button>
+              <button type="button" role="tab" class="mode-tab" data-mode="estimate" aria-selected="false">Estimate</button>
+              <button type="button" role="tab" class="mode-tab" data-mode="aggregate" aria-selected="false">Aggregate</button>
+              <button type="button" role="tab" class="mode-tab" data-mode="heaviest" aria-selected="false">Heaviest</button>
+              <button type="button" role="tab" class="mode-tab" data-mode="raycast" aria-selected="false">Raycast</button>
+            </div>
+          </div>
+          <select id="mode" hidden aria-hidden="true">
+            <option value="range" selected>Range search</option>
+            <option value="nearest">Nearest neighbors</option>
+            <option value="within">Within distance</option>
+            <option value="estimate">Count estimate</option>
+            <option value="aggregate">Aggregate</option>
+            <option value="heaviest">Heaviest items</option>
+            <option value="raycast">Raycast</option>
           </select>
-        </label>
-        <label class="medium-control">
-          Geometry
-          <select id="geometry">
-            <option value="boxes" selected>Boxes</option>
-            <option value="points">Points</option>
-          </select>
-        </label>
-        <label class="medium-control">
-          Renderer
-          <select id="renderer">
-            <option value="webgl" selected>WebGL</option>
-            <option value="webgpu">WebGPU</option>
-          </select>
-        </label>
-        <label class="short-control">
-          Node size
-          <select id="nodeSize">
-            <option value="8">8</option>
-            <option value="16" selected>16</option>
-            <option value="32">32</option>
-          </select>
-        </label>
-        <label class="medium-control">
-          Mode
-          <select id="mode">
-            <option value="range" selected>Range</option>
-            <option value="nearest">Nearest</option>
-          </select>
-        </label>
-        <label class="short-control">
-          Result
-          <select id="resultMode">
-            <option value="all" selected>All</option>
-            <option value="any">Any</option>
-            <option value="first">First</option>
-          </select>
-        </label>
-        <label class="numeric-control">
-          Neighbors
-          <input id="neighborCount" type="number" min="1" step="1" value="500" />
-        </label>
-        <label class="numeric-control">
-          Radius
-          <input id="maxDistance" type="number" min="0" step="100" placeholder="Any" />
-        </label>
-        <label class="distribution-control">
-          Distribution
-          <select id="distribution">
-            <option value="uniform" selected>Uniform</option>
-            <option value="clustered">Clustered</option>
-          </select>
-        </label>
-        <button id="saveIndex" type="button">Save</button>
-        <button id="loadIndex" type="button">Load</button>
-        <input id="loadIndexFile" type="file" accept=".psi" style="display:none" aria-hidden="true" />
-        <button id="regenerate" type="button">Regenerate</button>
+          <div class="query-params">
+            <label class="result-control" id="resultControl">Return
+              <select id="resultMode">
+                <option value="all" selected>All hits</option>
+                <option value="any">Any hit</option>
+                <option value="first">First hit</option>
+                <option value="closest">Closest hit</option>
+              </select>
+            </label>
+            <label class="numeric-control" id="topKControl" hidden><span id="topKLabel">Top K</span>
+              <input id="neighborCount" type="number" min="1" step="1" value="500" />
+            </label>
+            <label class="numeric-control" id="radiusControl" hidden><span id="radiusLabel">Max distance</span>
+              <input id="maxDistance" type="number" min="0" step="100" placeholder="Unlimited" />
+            </label>
+            <label class="numeric-control" id="estimateControl" hidden>Stop level
+              <input id="estimateLevel" type="number" min="0" max="8" step="1" value="2" />
+            </label>
+            <p id="queryHelp" class="query-help"><code>search / any / first</code> Drag inside the box to move in 3D, top/corner handle to resize, or outside to redraw.</p>
+          </div>
+        </div>
+
+        <div class="control-panel index-panel">
+          <div class="panel-heading"><span>03</span> Index</div>
+          <div class="control-grid index-controls">
+            <label class="node-control">Node size
+              <select id="nodeSize"><option value="8">8</option><option value="16" selected>16</option><option value="32">32</option></select>
+            </label>
+            <label class="renderer-control">Renderer
+              <select id="renderer"><option value="webgl" selected>WebGL</option><option value="webgpu">WebGPU</option></select>
+            </label>
+            <div class="field-group action-group">
+              <span class="field-label">Actions</span>
+              <div class="action-row">
+                <button id="regenerate" class="button-primary" type="button">Regenerate</button>
+                <button id="saveIndex" type="button">Save .psi</button>
+                <button id="loadIndex" type="button">Load</button>
+                <input id="loadIndexFile" type="file" accept=".psi" hidden aria-hidden="true" />
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
-      <section class="stage">
-        <canvas id="glCanvas" width="1200" height="720"></canvas>
+      <section class="stage is-3d is-query-drag">
+        <canvas id="glCanvas" width="1200" height="720" style="display: none"></canvas>
         <canvas id="gpuCanvas" width="1200" height="720" style="display: none"></canvas>
         <div id="queryShadeTop" class="query-shade" aria-hidden="true"></div>
         <div id="queryShadeRight" class="query-shade" aria-hidden="true"></div>
@@ -90,7 +116,13 @@
         <div id="queryShadeLeft" class="query-shade" aria-hidden="true"></div>
         <div id="queryRect" aria-hidden="true"></div>
         <div id="queryPoint" aria-hidden="true"></div>
+        <div id="queryRay" aria-hidden="true"></div>
         <div id="firstHit" aria-hidden="true"></div>
+        <div class="stage-hint stage-hint-2d">DRAG TO QUERY</div>
+        <div class="stage-controls-3d">
+          <button id="dragModeToggle" class="stage-mode-toggle" type="button" aria-pressed="false">Drag: Query</button>
+          <span id="dragModeHint" class="stage-mode-hint">DRAG TO QUERY · ALT + DRAG OR SWITCH MODE TO ROTATE · SCROLL TO ZOOM</span>
+        </div>
         <div id="loaderOverlay" class="loader-overlay" role="status" aria-live="polite" aria-hidden="true">
           <span class="loader-spinner" aria-hidden="true"></span>
           <span class="loader-label">Generating…</span>
@@ -104,7 +136,7 @@
         </section>
         <div id="depthLegend" class="depth-legend">
           <span>Depth</span>
-          <input id="depthValue" class="depth-value depth-value-main" type="number" step="100" aria-label="Depth value" />
+          <input id="depthValue" class="depth-value depth-value-main" type="number" min="0" max="10000" step="100" value="5000" aria-label="Depth value" />
           <input id="depth" class="depth-slider" type="range" min="0" max="10000" step="10" aria-label="Depth" />
           <small>near</small>
           <small>far</small>
@@ -114,6 +146,7 @@
             class="depth-value thickness-value"
             type="number"
             min="0"
+            max="10000"
             step="100"
             aria-label="Thickness value"
           />
@@ -122,17 +155,17 @@
           <small>wide</small>
         </div>
         <section class="stats" aria-live="polite">
-          <span><span id="buildLabel">Build</span> <b id="buildTime"></b></span>
-          <span>Search <b id="queryTime"></b></span>
-          <span>Core <b id="coreTime"></b></span>
-          <span>u32 <b id="convertTime"></b></span>
-          <span>JS copy <b id="copyTime"></b></span>
-          <span><span id="resultLabel">Hits</span> <b id="hitCount"></b></span>
-          <span>Items <b id="pointTotal"></b></span>
+          <div class="stat-result"><span id="resultLabel">Hits</span><b id="hitCount">—</b></div>
+          <div class="stat-item"><span>Items</span><b id="pointTotal">—</b></div>
+          <div class="stat-item"><span id="buildLabel">Build</span><b id="buildTime">—</b></div>
+          <div class="stat-item"><span>Query</span><b id="queryTime">—</b></div>
+          <div class="stat-item stat-detail"><span>Traversal</span><b id="coreTime">—</b></div>
+          <div class="stat-item stat-detail"><span>Convert / copy</span><b><span id="convertTime">—</span> / <span id="copyTime">—</span></b></div>
         </section>
       </section>
       <footer class="statusbar">
-        <span id="status">Loading WASM...</span>
+        <span><span class="status-dot"></span><span id="status">Loading WASM...</span></span>
+        <button id="resetCamera" class="text-button" type="button" hidden>Reset view</button>
       </footer>
     </main>
     <script type="module" src="/src/main.ts"></script>

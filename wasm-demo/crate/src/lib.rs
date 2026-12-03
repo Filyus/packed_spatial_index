@@ -1,7 +1,7 @@
 use js_sys::{Float64Array, Object, Reflect, Uint8Array, Uint32Array};
 use packed_spatial_index::{
-    Box2D, Box3D, Index2DBuilder, Index3DBuilder, NeighborWorkspace, Point2D, Point3D,
-    SearchWorkspace, SimdIndex2D, SimdIndex3D,
+    Aggregate, Box2D, Box3D, Estimate, Index2DBuilder, Index3DBuilder, NeighborWorkspace, Point2D,
+    Point3D, Ray2D, Ray3D, SearchWorkspace, SimdIndex2D, SimdIndex3D,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -40,7 +40,10 @@ impl WasmIndex2D {
         }
 
         let len = coords.len() / 2;
-        let mut builder = Index2DBuilder::new(len).node_size(node_size);
+        let weights = weights_for_count(len);
+        let mut builder = Index2DBuilder::new(len)
+            .node_size(node_size)
+            .aggregate_scalar(&weights);
         for pair in coords.chunks_exact(2) {
             let x = pair[0];
             let y = pair[1];
@@ -130,11 +133,7 @@ impl WasmIndex2D {
             &"traverseMs".into(),
             &JsValue::from_f64((prepared - started - convert_ms).max(0.0)),
         )?;
-        Reflect::set(
-            &result,
-            &"convertMs".into(),
-            &JsValue::from_f64(convert_ms),
-        )?;
+        Reflect::set(&result, &"convertMs".into(), &JsValue::from_f64(convert_ms))?;
         Reflect::set(
             &result,
             &"copyMs".into(),
@@ -161,6 +160,116 @@ impl WasmIndex2D {
             }
             None => Ok(-1),
         }
+    }
+
+    pub fn estimate_count(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        stop_level: usize,
+    ) -> Result<Object, JsValue> {
+        validate_query2d(min_x, min_y, max_x, max_y)?;
+        estimate_to_object(
+            self.index
+                .estimate_count(Box2D::new(min_x, min_y, max_x, max_y), stop_level),
+        )
+    }
+
+    pub fn aggregate(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+    ) -> Result<Object, JsValue> {
+        validate_query2d(min_x, min_y, max_x, max_y)?;
+        aggregate_to_object(self.index.aggregate(Box2D::new(min_x, min_y, max_x, max_y)))
+    }
+
+    pub fn search_heaviest(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        max_results: usize,
+    ) -> Result<Uint32Array, JsValue> {
+        validate_query2d(min_x, min_y, max_x, max_y)?;
+        let hits = self
+            .index
+            .search_heaviest(Box2D::new(min_x, min_y, max_x, max_y), max_results)
+            .ok_or_else(|| JsValue::from_str("this index has no aggregate weights"))?;
+        hits_to_uint32(&hits)
+    }
+
+    pub fn search_within(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        max_distance: f64,
+    ) -> Result<Uint32Array, JsValue> {
+        validate_query2d(min_x, min_y, max_x, max_y)?;
+        validate_max_distance(max_distance)?;
+        let hits = self
+            .index
+            .search_within(Box2D::new(min_x, min_y, max_x, max_y), max_distance);
+        hits_to_uint32(&hits)
+    }
+
+    pub fn raycast(
+        &self,
+        origin_x: f64,
+        origin_y: f64,
+        dir_x: f64,
+        dir_y: f64,
+        max_distance: f64,
+    ) -> Result<Uint32Array, JsValue> {
+        validate_ray2d(origin_x, origin_y, dir_x, dir_y, max_distance)?;
+        let hits = self.index.raycast(Ray2D::new(
+            Point2D::new(origin_x, origin_y),
+            dir_x,
+            dir_y,
+            max_distance,
+        ));
+        hits_to_uint32(&hits)
+    }
+
+    pub fn raycast_any(
+        &self,
+        origin_x: f64,
+        origin_y: f64,
+        dir_x: f64,
+        dir_y: f64,
+        max_distance: f64,
+    ) -> Result<bool, JsValue> {
+        validate_ray2d(origin_x, origin_y, dir_x, dir_y, max_distance)?;
+        Ok(self.index.raycast_any(Ray2D::new(
+            Point2D::new(origin_x, origin_y),
+            dir_x,
+            dir_y,
+            max_distance,
+        )))
+    }
+
+    pub fn raycast_closest(
+        &self,
+        origin_x: f64,
+        origin_y: f64,
+        dir_x: f64,
+        dir_y: f64,
+        max_distance: f64,
+    ) -> Result<Object, JsValue> {
+        validate_ray2d(origin_x, origin_y, dir_x, dir_y, max_distance)?;
+        ray_hit_to_object(self.index.raycast_closest(Ray2D::new(
+            Point2D::new(origin_x, origin_y),
+            dir_x,
+            dir_y,
+            max_distance,
+        )))
     }
 
     fn search_u32(&mut self, query: Box2D) -> Result<f64, JsValue> {
@@ -233,7 +342,10 @@ impl WasmIndex3D {
         }
 
         let len = coords.len() / 3;
-        let mut builder = Index3DBuilder::new(len).node_size(node_size);
+        let weights = weights_for_count(len);
+        let mut builder = Index3DBuilder::new(len)
+            .node_size(node_size)
+            .aggregate_scalar(&weights);
         for triple in coords.chunks_exact(3) {
             let x = triple[0];
             let y = triple[1];
@@ -330,11 +442,7 @@ impl WasmIndex3D {
             &"traverseMs".into(),
             &JsValue::from_f64((prepared - started - convert_ms).max(0.0)),
         )?;
-        Reflect::set(
-            &result,
-            &"convertMs".into(),
-            &JsValue::from_f64(convert_ms),
-        )?;
+        Reflect::set(&result, &"convertMs".into(), &JsValue::from_f64(convert_ms))?;
         Reflect::set(
             &result,
             &"copyMs".into(),
@@ -438,6 +546,170 @@ impl WasmIndex3D {
         );
         hits_to_uint32(hits)
     }
+
+    #[allow(clippy::too_many_arguments)] // Keep the wasm-facing coordinates as direct numeric arguments.
+    pub fn estimate_count(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        min_z: f64,
+        max_x: f64,
+        max_y: f64,
+        max_z: f64,
+        stop_level: usize,
+    ) -> Result<Object, JsValue> {
+        validate_query3d(min_x, min_y, min_z, max_x, max_y, max_z)?;
+        estimate_to_object(self.index.estimate_count(
+            Box3D::new(min_x, min_y, min_z, max_x, max_y, max_z),
+            stop_level,
+        ))
+    }
+
+    pub fn aggregate(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        min_z: f64,
+        max_x: f64,
+        max_y: f64,
+        max_z: f64,
+    ) -> Result<Object, JsValue> {
+        validate_query3d(min_x, min_y, min_z, max_x, max_y, max_z)?;
+        aggregate_to_object(
+            self.index
+                .aggregate(Box3D::new(min_x, min_y, min_z, max_x, max_y, max_z)),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // A 3D query box has six scalar bounds plus K.
+    pub fn search_heaviest(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        min_z: f64,
+        max_x: f64,
+        max_y: f64,
+        max_z: f64,
+        max_results: usize,
+    ) -> Result<Uint32Array, JsValue> {
+        validate_query3d(min_x, min_y, min_z, max_x, max_y, max_z)?;
+        let hits = self
+            .index
+            .search_heaviest(
+                Box3D::new(min_x, min_y, min_z, max_x, max_y, max_z),
+                max_results,
+            )
+            .ok_or_else(|| JsValue::from_str("this index has no aggregate weights"))?;
+        hits_to_uint32(&hits)
+    }
+
+    #[allow(clippy::too_many_arguments)] // A 3D query box has six scalar bounds plus a radius.
+    pub fn search_within(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        min_z: f64,
+        max_x: f64,
+        max_y: f64,
+        max_z: f64,
+        max_distance: f64,
+    ) -> Result<Uint32Array, JsValue> {
+        validate_query3d(min_x, min_y, min_z, max_x, max_y, max_z)?;
+        validate_max_distance(max_distance)?;
+        let hits = self.index.search_within(
+            Box3D::new(min_x, min_y, min_z, max_x, max_y, max_z),
+            max_distance,
+        );
+        hits_to_uint32(&hits)
+    }
+
+    #[allow(clippy::too_many_arguments)] // A 3D ray is exposed as origin, direction, and length scalars.
+    pub fn raycast(
+        &self,
+        origin_x: f64,
+        origin_y: f64,
+        origin_z: f64,
+        dir_x: f64,
+        dir_y: f64,
+        dir_z: f64,
+        max_distance: f64,
+    ) -> Result<Uint32Array, JsValue> {
+        validate_ray3d(
+            origin_x,
+            origin_y,
+            origin_z,
+            dir_x,
+            dir_y,
+            dir_z,
+            max_distance,
+        )?;
+        let hits = self.index.raycast(Ray3D::new(
+            Point3D::new(origin_x, origin_y, origin_z),
+            dir_x,
+            dir_y,
+            dir_z,
+            max_distance,
+        ));
+        hits_to_uint32(&hits)
+    }
+
+    #[allow(clippy::too_many_arguments)] // A 3D ray is exposed as origin, direction, and length scalars.
+    pub fn raycast_any(
+        &self,
+        origin_x: f64,
+        origin_y: f64,
+        origin_z: f64,
+        dir_x: f64,
+        dir_y: f64,
+        dir_z: f64,
+        max_distance: f64,
+    ) -> Result<bool, JsValue> {
+        validate_ray3d(
+            origin_x,
+            origin_y,
+            origin_z,
+            dir_x,
+            dir_y,
+            dir_z,
+            max_distance,
+        )?;
+        Ok(self.index.raycast_any(Ray3D::new(
+            Point3D::new(origin_x, origin_y, origin_z),
+            dir_x,
+            dir_y,
+            dir_z,
+            max_distance,
+        )))
+    }
+
+    #[allow(clippy::too_many_arguments)] // A 3D ray is exposed as origin, direction, and length scalars.
+    pub fn raycast_closest(
+        &self,
+        origin_x: f64,
+        origin_y: f64,
+        origin_z: f64,
+        dir_x: f64,
+        dir_y: f64,
+        dir_z: f64,
+        max_distance: f64,
+    ) -> Result<Object, JsValue> {
+        validate_ray3d(
+            origin_x,
+            origin_y,
+            origin_z,
+            dir_x,
+            dir_y,
+            dir_z,
+            max_distance,
+        )?;
+        ray_hit_to_object(self.index.raycast_closest(Ray3D::new(
+            Point3D::new(origin_x, origin_y, origin_z),
+            dir_x,
+            dir_y,
+            dir_z,
+            max_distance,
+        )))
+    }
 }
 
 fn build_from_boxes2d(coords: &[f64], node_size: usize) -> Result<WasmIndex2D, JsValue> {
@@ -448,7 +720,10 @@ fn build_from_boxes2d(coords: &[f64], node_size: usize) -> Result<WasmIndex2D, J
     }
 
     let len = coords.len() / 4;
-    let mut builder = Index2DBuilder::new(len).node_size(node_size);
+    let weights = weights_for_count(len);
+    let mut builder = Index2DBuilder::new(len)
+        .node_size(node_size)
+        .aggregate_scalar(&weights);
     for quad in coords.chunks_exact(4) {
         let min_x = quad[0];
         let min_y = quad[1];
@@ -473,7 +748,10 @@ fn build_from_boxes3d(coords: &[f64], node_size: usize) -> Result<WasmIndex3D, J
     }
 
     let len = coords.len() / 6;
-    let mut builder = Index3DBuilder::new(len).node_size(node_size);
+    let weights = weights_for_count(len);
+    let mut builder = Index3DBuilder::new(len)
+        .node_size(node_size)
+        .aggregate_scalar(&weights);
     for sext in coords.chunks_exact(6) {
         let min_x = sext[0];
         let min_y = sext[1];
@@ -515,8 +793,7 @@ fn wrap_index3d(index: SimdIndex3D) -> WasmIndex3D {
 }
 
 fn fill_all_indices_u32(len: usize, out: &mut Vec<u32>) -> Result<(), JsValue> {
-    let len =
-        u32::try_from(len).map_err(|_| JsValue::from_str("hit index does not fit in u32"))?;
+    let len = u32::try_from(len).map_err(|_| JsValue::from_str("hit index does not fit in u32"))?;
     out.extend(0..len);
     Ok(())
 }
@@ -542,6 +819,75 @@ fn hits_to_u32_vec(hits: &[usize]) -> Result<Vec<u32>, JsValue> {
         let hit = u32::try_from(hit)
             .map_err(|_| JsValue::from_str("hit index does not fit in Uint32Array"))?;
         out.push(hit);
+    }
+    Ok(out)
+}
+
+fn weights_for_count(count: usize) -> Vec<f64> {
+    (0..count).map(|i| (i % 997 + 1) as f64).collect()
+}
+
+fn estimate_to_object(estimate: Estimate) -> Result<Object, JsValue> {
+    let out = Object::new();
+    Reflect::set(
+        &out,
+        &"lower".into(),
+        &JsValue::from_f64(estimate.lower as f64),
+    )?;
+    Reflect::set(
+        &out,
+        &"upper".into(),
+        &JsValue::from_f64(estimate.upper as f64),
+    )?;
+    Reflect::set(
+        &out,
+        &"estimate".into(),
+        &JsValue::from_f64(estimate.estimate),
+    )?;
+    Reflect::set(
+        &out,
+        &"nodesTested".into(),
+        &JsValue::from_f64(estimate.nodes_tested as f64),
+    )?;
+    Ok(out)
+}
+
+fn aggregate_to_object(aggregate: Option<Aggregate>) -> Result<Object, JsValue> {
+    let out = Object::new();
+    Reflect::set(
+        &out,
+        &"available".into(),
+        &JsValue::from_bool(aggregate.is_some()),
+    )?;
+    if let Some(aggregate) = aggregate {
+        Reflect::set(
+            &out,
+            &"count".into(),
+            &JsValue::from_f64(aggregate.count as f64),
+        )?;
+        for (name, value) in [
+            ("sum", aggregate.sum),
+            ("min", aggregate.min),
+            ("max", aggregate.max),
+        ] {
+            Reflect::set(
+                &out,
+                &name.into(),
+                &value.map_or(JsValue::UNDEFINED, JsValue::from_f64),
+            )?;
+        }
+    }
+    Ok(out)
+}
+
+fn ray_hit_to_object(hit: Option<(usize, f64)>) -> Result<Object, JsValue> {
+    let out = Object::new();
+    if let Some((index, distance)) = hit {
+        Reflect::set(&out, &"found".into(), &JsValue::TRUE)?;
+        Reflect::set(&out, &"id".into(), &JsValue::from_f64(index as f64))?;
+        Reflect::set(&out, &"distance".into(), &JsValue::from_f64(distance))?;
+    } else {
+        Reflect::set(&out, &"found".into(), &JsValue::FALSE)?;
     }
     Ok(out)
 }
@@ -588,6 +934,40 @@ fn validate_max_distance(max_distance: f64) -> Result<(), JsValue> {
         return Err(JsValue::from_str("max_distance must be non-negative"));
     }
     Ok(())
+}
+
+fn validate_ray2d(
+    origin_x: f64,
+    origin_y: f64,
+    dir_x: f64,
+    dir_y: f64,
+    max_distance: f64,
+) -> Result<(), JsValue> {
+    if !origin_x.is_finite() || !origin_y.is_finite() || !dir_x.is_finite() || !dir_y.is_finite() {
+        return Err(JsValue::from_str("ray coordinates must be finite numbers"));
+    }
+    validate_max_distance(max_distance)
+}
+
+fn validate_ray3d(
+    origin_x: f64,
+    origin_y: f64,
+    origin_z: f64,
+    dir_x: f64,
+    dir_y: f64,
+    dir_z: f64,
+    max_distance: f64,
+) -> Result<(), JsValue> {
+    if !origin_x.is_finite()
+        || !origin_y.is_finite()
+        || !origin_z.is_finite()
+        || !dir_x.is_finite()
+        || !dir_y.is_finite()
+        || !dir_z.is_finite()
+    {
+        return Err(JsValue::from_str("ray coordinates must be finite numbers"));
+    }
+    validate_max_distance(max_distance)
 }
 
 fn validate_query3d(

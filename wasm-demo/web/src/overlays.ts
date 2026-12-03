@@ -13,14 +13,23 @@ export type QueryPoint = {
   y: number;
 };
 
+export type QueryRay = {
+  originX: number;
+  originY: number;
+  directionX: number;
+  directionY: number;
+  maxDistance: number;
+};
+
 /** Read-only view of the frame state the overlays draw from. */
 export type OverlayState = {
-  mode: 'range' | 'nearest';
-  resultMode: 'all' | 'any' | 'first';
+  mode: 'range' | 'nearest' | 'within' | 'estimate' | 'aggregate' | 'heaviest' | 'raycast';
+  resultMode: 'all' | 'any' | 'first' | 'closest';
   dimension: Dimension;
   geometry: Geometry;
   query: QueryRect | null;
   queryPoint: QueryPoint | null;
+  queryRay: QueryRay | null;
   anyResult: boolean | null;
   hits: Uint32Array<ArrayBufferLike>;
   items: Float64Array<ArrayBufferLike>;
@@ -45,6 +54,7 @@ export function createOverlays(stage: HTMLElement): Overlays {
   ] as const;
   const queryRectEl = mustQuery<HTMLDivElement>('#queryRect');
   const queryPointEl = mustQuery<HTMLDivElement>('#queryPoint');
+  const queryRayEl = mustQuery<HTMLDivElement>('#queryRay');
   const firstHitEl = mustQuery<HTMLDivElement>('#firstHit');
 
   function worldToCanvasX(x: number, worldView: WorldView): number {
@@ -57,10 +67,23 @@ export function createOverlays(stage: HTMLElement): Overlays {
 
   function renderQueryOverlay(state: OverlayState): void {
     const { mode, query, queryPoint, anyResult, worldView } = state;
-    if (mode !== 'range' || !query) {
+    if (mode === 'raycast' && state.queryRay) {
       queryRectEl.style.display = 'none';
       hideQueryShade();
+      const { originX, originY, directionX, directionY, maxDistance } = state.queryRay;
+      const x0 = worldToCanvasX(originX, worldView);
+      const y0 = worldToCanvasY(originY, worldView);
+      const x1 = worldToCanvasX(originX + directionX * maxDistance, worldView);
+      const y1 = worldToCanvasY(originY + directionY * maxDistance, worldView);
+      queryRayEl.style.display = 'block';
+      queryRayEl.style.transform = `translate(${x0}px, ${y0}px) rotate(${Math.atan2(y1 - y0, x1 - x0)}rad)`;
+      queryRayEl.style.width = `${Math.hypot(x1 - x0, y1 - y0)}px`;
+    } else if (!['range', 'within', 'estimate', 'aggregate', 'heaviest'].includes(mode) || !query) {
+      queryRectEl.style.display = 'none';
+      hideQueryShade();
+      queryRayEl.style.display = 'none';
     } else {
+      queryRayEl.style.display = 'none';
       const x0 = worldToCanvasX(query.minX, worldView);
       const y0 = worldToCanvasY(query.minY, worldView);
       const x1 = worldToCanvasX(query.maxX, worldView);
@@ -107,7 +130,7 @@ export function createOverlays(stage: HTMLElement): Overlays {
 
   function renderFirstHitOverlay(state: OverlayState): void {
     const { mode, resultMode, geometry, dimension, hits, items, worldView } = state;
-    if (mode !== 'range' || resultMode !== 'first' || hits.length === 0) {
+    if (mode !== 'range' || resultMode !== 'first' || hits.length === 0 || dimension === '3d') {
       firstHitEl.style.display = 'none';
       return;
     }
@@ -121,7 +144,7 @@ export function createOverlays(stage: HTMLElement): Overlays {
     if (geometry === 'boxes') {
       x0 = worldToCanvasX(items[offset], worldView);
       y0 = worldToCanvasY(items[offset + 1], worldView);
-      const maxOffset = dimension === '3d' ? offset + 3 : offset + 2;
+      const maxOffset = offset + 2;
       x1 = worldToCanvasX(items[maxOffset], worldView);
       y1 = worldToCanvasY(items[maxOffset + 1], worldView);
       firstHitEl.classList.remove('is-point');

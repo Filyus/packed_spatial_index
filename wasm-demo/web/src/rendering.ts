@@ -27,6 +27,7 @@ export type Scene = {
   itemCount: number;
   itemStride: number;
   worldView: WorldView;
+  worldZSize: number;
   pointSize: number;
   hitSize: number;
   colors: SceneColors;

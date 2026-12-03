@@ -424,6 +424,25 @@ impl SimdIndex2D {
         )
     }
 
+    /// Visit every item whose bounding box overlaps `region`, passing
+    /// `covered = true` when the item comes from a subtree accepted by
+    /// [`Overlaps2D::contains_box`] and `covered = false` when it was tested
+    /// individually with [`Overlaps2D::overlaps_box`].
+    pub fn search_region_each_covered<B, Q, F>(&self, region: Q, visitor: F) -> ControlFlow<B>
+    where
+        Q: Overlaps2D,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::range::search_region_each_covered(
+            self,
+            &mut stack,
+            |b| region.overlaps_box(b),
+            |b| region.contains_box(b),
+            visitor,
+        )
+    }
+
     /// Return `true` if at least one item overlaps `region`.
     pub fn search_region_any<Q: Overlaps2D>(&self, region: Q) -> bool {
         self.search_region_each(region, |_| ControlFlow::Break(()))
@@ -2876,6 +2895,25 @@ impl<'a> SimdIndex2DView<'a> {
     {
         let mut stack = crate::traversal::ScratchStack::take();
         search_region_each(
+            self,
+            &mut stack,
+            |b| region.overlaps_box(b),
+            |b| region.contains_box(b),
+            visitor,
+        )
+    }
+
+    /// Visit every item whose bounding box overlaps `region`, passing
+    /// `covered = true` when the item comes from a subtree accepted by
+    /// [`Overlaps2D::contains_box`] and `covered = false` when it was tested
+    /// individually with [`Overlaps2D::overlaps_box`].
+    pub fn search_region_each_covered<B, Q, F>(&self, region: Q, visitor: F) -> ControlFlow<B>
+    where
+        Q: Overlaps2D,
+        F: FnMut(usize, bool) -> ControlFlow<B>,
+    {
+        let mut stack = crate::traversal::ScratchStack::take();
+        crate::range::search_region_each_covered(
             self,
             &mut stack,
             |b| region.overlaps_box(b),

@@ -283,4 +283,256 @@ mod tests {
         let mut workspace = SearchWorkspace::new();
         assert_eq!(view.search_with(&query, &mut workspace), &[0]);
     }
+
+    #[test]
+    fn search_region_each_covered_2d_all_frontends() {
+        let mut boxes = Vec::new();
+        for gy in 0..12 {
+            for gx in 0..12 {
+                let x = gx as f64 * 10.0;
+                let y = gy as f64 * 10.0;
+                boxes.push(Box2D::new(x, y, x + 4.0, y + 4.0));
+            }
+        }
+        let mut b = Index2DBuilder::new(boxes.len()).node_size(4);
+        for &bx in &boxes {
+            b.add(bx);
+        }
+        let index = b.finish().unwrap();
+        let bytes = index.to_bytes();
+        let view = crate::Index2DView::from_bytes(&bytes).unwrap();
+
+        let partial = Box2D::new(15.0, 15.0, 95.0, 95.0);
+        let full = Box2D::new(-10.0, -10.0, 200.0, 200.0);
+
+        let check =
+            |visited: Vec<(usize, bool)>, expected: &[usize], q: Box2D, expect_all: bool| {
+                let ids: Vec<usize> = visited.iter().map(|&(i, _)| i).collect();
+                assert_eq!(ids, expected);
+                let covered_count = visited.iter().filter(|&&(_, c)| c).count();
+                assert!(covered_count > 0, "expected at least one covered subtree");
+                if expect_all {
+                    assert_eq!(covered_count, expected.len());
+                }
+                for &(id, covered) in &visited {
+                    if covered {
+                        assert!(q.contains_box(boxes[id]));
+                    }
+                }
+            };
+
+        for (q, expect_all) in [(partial, false), (full, true)] {
+            let expected = index.search(q);
+
+            let mut out = Vec::new();
+            let _ = index.search_region_each_covered(q, |i, c| {
+                out.push((i, c));
+                ControlFlow::<()>::Continue(())
+            });
+            check(out, &expected, q, expect_all);
+
+            let mut out = Vec::new();
+            let _ = view.search_region_each_covered(q, |i, c| {
+                out.push((i, c));
+                ControlFlow::<()>::Continue(())
+            });
+            check(out, &expected, q, expect_all);
+
+            #[cfg(feature = "simd")]
+            {
+                let mut sb = Index2DBuilder::new(boxes.len()).node_size(4);
+                for &bx in &boxes {
+                    sb.add(bx);
+                }
+                let simd = sb.finish_simd().unwrap();
+                let sbytes = simd.to_bytes();
+                let sview = crate::SimdIndex2DView::from_bytes(&sbytes).unwrap();
+
+                let mut out = Vec::new();
+                let _ = simd.search_region_each_covered(q, |i, c| {
+                    out.push((i, c));
+                    ControlFlow::<()>::Continue(())
+                });
+                check(out, &expected, q, expect_all);
+
+                let mut out = Vec::new();
+                let _ = sview.search_region_each_covered(q, |i, c| {
+                    out.push((i, c));
+                    ControlFlow::<()>::Continue(())
+                });
+                check(out, &expected, q, expect_all);
+            }
+
+            #[cfg(feature = "f32-storage")]
+            {
+                let mut fb = Index2DBuilder::new(boxes.len()).node_size(4);
+                for &bx in &boxes {
+                    fb.add(bx);
+                }
+                let f32_idx = fb.finish_f32().unwrap();
+
+                let mut out = Vec::new();
+                let _ = f32_idx.search_region_each_covered(q, |i, c| {
+                    out.push((i, c));
+                    ControlFlow::<()>::Continue(())
+                });
+                check(out, &expected, q, expect_all);
+
+                #[cfg(feature = "simd")]
+                {
+                    let mut sfb = Index2DBuilder::new(boxes.len()).node_size(4);
+                    for &bx in &boxes {
+                        sfb.add(bx);
+                    }
+                    let sf32 = sfb.finish_simd_f32().unwrap();
+                    let sfbytes = sf32.to_bytes();
+                    let sfview = crate::SimdIndex2DF32View::from_bytes(&sfbytes).unwrap();
+
+                    let mut out = Vec::new();
+                    let _ = sf32.search_region_each_covered(q, |i, c| {
+                        out.push((i, c));
+                        ControlFlow::<()>::Continue(())
+                    });
+                    check(out, &expected, q, expect_all);
+
+                    let mut out = Vec::new();
+                    let _ = sfview.search_region_each_covered(q, |i, c| {
+                        out.push((i, c));
+                        ControlFlow::<()>::Continue(())
+                    });
+                    check(out, &expected, q, expect_all);
+                }
+            }
+        }
+
+        // Early exit via ControlFlow::Break inside covered subtree and root.
+        let mut seen = 0usize;
+        let stopped = index.search_region_each_covered(full, |i, c| {
+            assert!(c);
+            seen += 1;
+            if seen == 5 {
+                ControlFlow::Break(i)
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert!(matches!(stopped, ControlFlow::Break(_)));
+        assert_eq!(seen, 5);
+    }
+
+    #[test]
+    fn search_region_each_covered_3d_all_frontends() {
+        let mut boxes = Vec::new();
+        for gz in 0..5 {
+            for gy in 0..5 {
+                for gx in 0..5 {
+                    let x = gx as f64 * 10.0;
+                    let y = gy as f64 * 10.0;
+                    let z = gz as f64 * 10.0;
+                    boxes.push(Box3D::new(x, y, z, x + 4.0, y + 4.0, z + 4.0));
+                }
+            }
+        }
+        let mut b = Index3DBuilder::new(boxes.len()).node_size(4);
+        for &bx in &boxes {
+            b.add(bx);
+        }
+        let index = b.finish().unwrap();
+        let bytes = index.to_bytes();
+        let view = crate::Index3DView::from_bytes(&bytes).unwrap();
+
+        let partial = Box3D::new(5.0, 5.0, 5.0, 38.0, 38.0, 38.0);
+        let expected = index.search(partial);
+
+        let check = |visited: Vec<(usize, bool)>| {
+            let ids: Vec<usize> = visited.iter().map(|&(i, _)| i).collect();
+            assert_eq!(ids, expected);
+            assert!(visited.iter().any(|&(_, c)| c));
+            for &(id, covered) in &visited {
+                if covered {
+                    assert!(partial.contains_box(boxes[id]));
+                }
+            }
+        };
+
+        let mut out = Vec::new();
+        let _ = index.search_region_each_covered(partial, |i, c| {
+            out.push((i, c));
+            ControlFlow::<()>::Continue(())
+        });
+        check(out);
+
+        let mut out = Vec::new();
+        let _ = view.search_region_each_covered(partial, |i, c| {
+            out.push((i, c));
+            ControlFlow::<()>::Continue(())
+        });
+        check(out);
+
+        #[cfg(feature = "simd")]
+        {
+            let mut sb = Index3DBuilder::new(boxes.len()).node_size(4);
+            for &bx in &boxes {
+                sb.add(bx);
+            }
+            let simd = sb.finish_simd().unwrap();
+            let sbytes = simd.to_bytes();
+            let sview = crate::SimdIndex3DView::from_bytes(&sbytes).unwrap();
+
+            let mut out = Vec::new();
+            let _ = simd.search_region_each_covered(partial, |i, c| {
+                out.push((i, c));
+                ControlFlow::<()>::Continue(())
+            });
+            check(out);
+
+            let mut out = Vec::new();
+            let _ = sview.search_region_each_covered(partial, |i, c| {
+                out.push((i, c));
+                ControlFlow::<()>::Continue(())
+            });
+            check(out);
+        }
+
+        #[cfg(feature = "f32-storage")]
+        {
+            let mut fb = Index3DBuilder::new(boxes.len()).node_size(4);
+            for &bx in &boxes {
+                fb.add(bx);
+            }
+            let f32_idx = fb.finish_f32().unwrap();
+
+            let mut out = Vec::new();
+            let _ = f32_idx.search_region_each_covered(partial, |i, c| {
+                out.push((i, c));
+                ControlFlow::<()>::Continue(())
+            });
+            check(out);
+
+            #[cfg(feature = "simd")]
+            {
+                let mut sfb = Index3DBuilder::new(boxes.len()).node_size(4);
+                for &bx in &boxes {
+                    sfb.add(bx);
+                }
+                let sf32 = sfb.finish_simd_f32().unwrap();
+                let sfbytes = sf32.to_bytes();
+                let sfview = crate::SimdIndex3DF32View::from_bytes(&sfbytes).unwrap();
+
+                let mut out = Vec::new();
+                let _ = sf32.search_region_each_covered(partial, |i, c| {
+                    out.push((i, c));
+                    ControlFlow::<()>::Continue(())
+                });
+                check(out);
+
+                let mut out = Vec::new();
+                let _ = sfview.search_region_each_covered(partial, |i, c| {
+                    out.push((i, c));
+                    ControlFlow::<()>::Continue(())
+                });
+                check(out);
+            }
+        }
+    }
 }

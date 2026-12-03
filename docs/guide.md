@@ -163,11 +163,15 @@ like their other queries (`count(query) -> Result<usize, _>`).
 On `Index2D` / `Index3D` and their views they ride the ordinary `search` / `any`
 / `first` / `count` / `visit`, which take borrowed region geometry as well as a
 box. Everywhere else they are a parallel family — `search_region` /
-`search_region_into` / `search_region_each` / `search_region_any` / `search_region_first` /
-`count_region` — so that the `Box` entry points keep their specialized kernels:
+`search_region_into` / `search_region_each` / `search_region_each_covered` /
+`search_region_any` / `search_region_first` / `count_region` — so that the `Box`
+entry points keep their specialized kernels:
 that is how the SIMD and `f32` frontends carry them, and how the streaming
 readers already did (plus `search_payloads_region`, and the matching `*_async`
-methods under the `async` feature). On the `f32` frontends the shape is tested
+methods under the `async` feature). `search_region_each_covered` is also
+exposed on `Index2D` / `Index3D` and their views, passing `(index, covered)` so
+visitors classifying items can skip per-item containment tests whenever an
+ancestor node already passed `contains_box`. On the `f32` frontends the shape is tested
 against the stored box widened back to `f64`; it was rounded outward, so the
 answer is the same conservative superset those types return everywhere else.
 

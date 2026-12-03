@@ -137,7 +137,7 @@ pub(crate) fn search_region_each<R, T, O, C, F>(
     stack: &mut Vec<usize>,
     overlaps: O,
     contains: C,
-    visitor: F,
+    mut visitor: F,
 ) -> ControlFlow<R>
 where
     T: TreeAccess,
@@ -145,7 +145,29 @@ where
     C: Fn(T::Bounds) -> bool,
     F: FnMut(usize) -> ControlFlow<R>,
 {
-    visit_region::<false, true, R, T, O, C, F>(tree, stack, overlaps, contains, visitor)
+    visit_region_covered::<false, true, R, T, O, C, _>(tree, stack, overlaps, contains, |idx, _| {
+        visitor(idx)
+    })
+}
+
+/// Visit every item whose bounds overlap an arbitrary region predicate, passing
+/// `covered = true` for items emitted from a subtree accepted by `contains` and
+/// `covered = false` for individually overlap-tested leaf items.
+#[inline]
+pub(crate) fn search_region_each_covered<R, T, O, C, F>(
+    tree: &T,
+    stack: &mut Vec<usize>,
+    overlaps: O,
+    contains: C,
+    visitor: F,
+) -> ControlFlow<R>
+where
+    T: TreeAccess,
+    O: Fn(T::Bounds) -> bool,
+    C: Fn(T::Bounds) -> bool,
+    F: FnMut(usize, bool) -> ControlFlow<R>,
+{
+    visit_region_covered::<false, true, R, T, O, C, F>(tree, stack, overlaps, contains, visitor)
 }
 
 /// The callback traversal both of the above run, in the forms two const
@@ -174,6 +196,34 @@ where
     C: Fn(T::Bounds) -> bool,
     F: FnMut(usize) -> ControlFlow<R>,
 {
+    visit_region_covered::<MASKED, COVERED, R, T, O, C, _>(
+        tree,
+        stack,
+        overlaps,
+        contains,
+        |idx, _| visitor(idx),
+    )
+}
+
+/// Shared callback traversal passing `(index, covered)` to `visitor`.
+///
+/// `covered` is a compile-time constant `true` in the contained-subtree loops
+/// and `false` in the tested-leaf loops, so inlined visitors that ignore it
+/// pay zero branching overhead.
+#[inline]
+pub(crate) fn visit_region_covered<const MASKED: bool, const COVERED: bool, R, T, O, C, F>(
+    tree: &T,
+    stack: &mut Vec<usize>,
+    overlaps: O,
+    contains: C,
+    mut visitor: F,
+) -> ControlFlow<R>
+where
+    T: TreeAccess,
+    O: Fn(T::Bounds) -> bool,
+    C: Fn(T::Bounds) -> bool,
+    F: FnMut(usize, bool) -> ControlFlow<R>,
+{
     stack.clear();
     if tree.tree_num_items() == 0 {
         return ControlFlow::Continue(());
@@ -187,7 +237,7 @@ where
         // answers "every item" where the per-item test answers "none".
         if overlaps(root) && contains(root) {
             for pos in 0..tree.tree_num_items() {
-                visitor(tree.tree_index(pos))?;
+                visitor(tree.tree_index(pos), true)?;
             }
             return ControlFlow::Continue(());
         }
@@ -204,7 +254,7 @@ where
         if COVERED && contained {
             let (start, leaf_end) = leaf_group_range(tree, node_index, end, level);
             for pos in start..leaf_end {
-                visitor(tree.tree_index(pos))?;
+                visitor(tree.tree_index(pos), true)?;
             }
         } else if MASKED && is_leaf {
             let mut start = node_index;
@@ -212,7 +262,10 @@ where
                 let stop = (start + MASK_CHUNK).min(end);
                 let mut mask = overlap_mask_at(tree, start, stop, &overlaps);
                 while mask != 0 {
-                    visitor(tree.tree_index(start + mask.trailing_zeros() as usize))?;
+                    visitor(
+                        tree.tree_index(start + mask.trailing_zeros() as usize),
+                        false,
+                    )?;
                     mask &= mask - 1;
                 }
                 start = stop;
@@ -240,7 +293,7 @@ where
                 if !overlaps(bounds) {
                     continue;
                 }
-                visitor(tree.tree_index(pos))?;
+                visitor(tree.tree_index(pos), false)?;
             }
         } else {
             let child_level = level - 1;

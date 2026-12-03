@@ -4,6 +4,15 @@ All notable changes to this crate are documented here.
 
 ## [Unreleased]
 
+### Search
+
+- **Covered-subtree flag in region visitors.** Added
+  `search_region_each_covered(region, |index, covered|)` across all 2D/3D
+  owned, view, SIMD, and `f32` frontends, passing `covered = true` for items
+  emitted from a subtree accepted by `contains_box` and `covered = false` for
+  individually overlap-tested leaves so visitors can skip redundant per-item
+  containment checks.
+
 ## [0.37.2](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.1...psi-v0.37.2) - 2026-11-27
 
 ### Search

@@ -39,8 +39,12 @@ unspecified unless you asked for one with `search_ordered`.
 The range / overlap methods accept `Box2D` / `Box3D` queries and borrowed
 region geometry such as `Triangle2D`, `ConvexPolygon2D`, and `Frustum3D`. On the
 SIMD and `f32` frontends the shapes live on a parallel `*_region` family
-(`search_region` / `search_region_each` / `count_region` / `search_region_any` /
-`search_region_first`), so their `Box` entry points keep the SIMD kernel to themselves.
+(`search_region` / `search_region_each` / `search_region_each_covered` /
+`count_region` / `search_region_any` / `search_region_first`), so their `Box`
+entry points keep the SIMD kernel to themselves. `search_region_each_covered` is
+available across all in-memory and view frontends and passes `(index, covered)`
+to the visitor so callers can skip redundant per-item containment tests for
+items coming from a subtree accepted by `contains_box`.
 
 Both spellings, on the same boxes:
 

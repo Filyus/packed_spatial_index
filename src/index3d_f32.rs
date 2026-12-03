@@ -1316,6 +1316,24 @@ impl SimdIndex3DF32 {
         );
         count
     }
+
+    /// Bracket and estimate how many items `query` would hit, from node boxes
+    /// alone.
+    ///
+    /// Nodes the window contains count whole, nodes it misses are dropped, and
+    /// nodes it cuts are expanded while their level is above `stop_level` and
+    /// scored by the fraction of their box inside the window once it is not.
+    /// `stop_level = 0` examines leaf boxes (`lower == upper == count(query)`);
+    /// `stop_level = 1` never touches leaves.
+    pub fn estimate_count(&self, query: Box3D, stop_level: usize) -> crate::Estimate {
+        crate::estimate::estimate_core(
+            self,
+            stop_level,
+            |b| b.overlaps(query),
+            |b| query.contains_box(b),
+            |b| crate::estimate::box_fraction_3d(b, query),
+        )
+    }
     /// Build the SIMD frontend by moving the columns out of the native f32 build.
     pub(crate) fn from_scalar(s: Index3DF32) -> Self {
         Self {
@@ -2649,6 +2667,24 @@ impl<'a> SimdIndex3DF32View<'a> {
         );
         count
     }
+
+    /// Bracket and estimate how many items `query` would hit, from node boxes
+    /// alone.
+    ///
+    /// Nodes the window contains count whole, nodes it misses are dropped, and
+    /// nodes it cuts are expanded while their level is above `stop_level` and
+    /// scored by the fraction of their box inside the window once it is not.
+    /// `stop_level = 0` examines leaf boxes (`lower == upper == count(query)`);
+    /// `stop_level = 1` never touches leaves.
+    pub fn estimate_count(&self, query: Box3D, stop_level: usize) -> crate::Estimate {
+        crate::estimate::estimate_core(
+            self,
+            stop_level,
+            |b| b.overlaps(query),
+            |b| query.contains_box(b),
+            |b| crate::estimate::box_fraction_3d(b, query),
+        )
+    }
     /// Borrow a zero-copy view over f32-format 3D `PSINDEX` bytes.
     pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, LoadError> {
         let (parsed, payload) = parse_index(bytes, 3, 4)?;
@@ -3512,6 +3548,24 @@ impl Index3DF32 {
             |_| count += 1,
         );
         count
+    }
+
+    /// Bracket and estimate how many items `query` would hit, from node boxes
+    /// alone.
+    ///
+    /// Nodes the window contains count whole, nodes it misses are dropped, and
+    /// nodes it cuts are expanded while their level is above `stop_level` and
+    /// scored by the fraction of their box inside the window once it is not.
+    /// `stop_level = 0` examines leaf boxes (`lower == upper == count(query)`);
+    /// `stop_level = 1` never touches leaves.
+    pub fn estimate_count(&self, query: Box3D, stop_level: usize) -> crate::Estimate {
+        crate::estimate::estimate_core(
+            self,
+            stop_level,
+            |b| b.overlaps(query),
+            |b| query.contains_box(b),
+            |b| crate::estimate::box_fraction_3d(b, query),
+        )
     }
     /// Build a compact index over each triangle's bounding box.
     pub fn from_triangles<T: Triangle3>(triangles: &[T]) -> Result<Self, BuildError> {
@@ -4386,6 +4440,53 @@ mod tests {
             assert_eq!(idx32.count_within(query, radius), expected.len());
             assert_eq!(simd32.count_within(query, radius), expected.len());
             assert_eq!(view32.count_within(query, radius), expected.len());
+        }
+    }
+
+    #[test]
+    fn estimate_count_brackets_exact_on_all_3d_f32_frontends() {
+        let mut boxes = Vec::new();
+        for gz in 0..4 {
+            for gy in 0..4 {
+                for gx in 0..4 {
+                    let x = gx as f64 * 10.0;
+                    let y = gy as f64 * 10.0;
+                    let z = gz as f64 * 10.0;
+                    boxes.push(Box3D::new(x, y, z, x + 4.0, y + 4.0, z + 4.0));
+                }
+            }
+        }
+
+        let mut b_f32 = Index3DBuilder::new(boxes.len()).node_size(4);
+        let mut b_simd = Index3DBuilder::new(boxes.len()).node_size(4);
+        for &bx in &boxes {
+            b_f32.add(bx);
+            b_simd.add(bx);
+        }
+        let idx32 = b_f32.finish_f32().unwrap();
+        let simd32 = b_simd.finish_simd_f32().unwrap();
+        let bytes = simd32.to_bytes();
+        let view32 = SimdIndex3DF32View::from_bytes(&bytes).unwrap();
+
+        for query in [
+            Box3D::new(5.0, 5.0, 5.0, 28.0, 28.0, 28.0),
+            Box3D::new(-10.0, -10.0, -10.0, 100.0, 100.0, 100.0),
+            Box3D::new(500.0, 500.0, 500.0, 510.0, 510.0, 510.0),
+        ] {
+            let exact = idx32.count(query);
+            for stop_level in [0, 1, 2] {
+                for est in [
+                    idx32.estimate_count(query, stop_level),
+                    simd32.estimate_count(query, stop_level),
+                    view32.estimate_count(query, stop_level),
+                ] {
+                    assert!(est.lower <= exact && exact <= est.upper);
+                    if stop_level == 0 {
+                        assert_eq!(est.lower, exact);
+                        assert_eq!(est.upper, exact);
+                    }
+                }
+            }
         }
     }
 }

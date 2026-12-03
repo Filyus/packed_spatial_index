@@ -16,6 +16,9 @@ All notable changes to this crate are documented here.
   `search_within_into`, `search_within_each`, `search_within_any`, and
   `count_within` to `Index2DF32`, `SimdIndex2DF32`, `SimdIndex2DF32View`,
   `Index3DF32`, `SimdIndex3DF32`, and `SimdIndex3DF32View`.
+- **Count estimation on `f32` frontends.** Added `estimate_count(query, stop_level)`
+  to `Index2DF32`, `SimdIndex2DF32`, `SimdIndex2DF32View`, `Index3DF32`,
+  `SimdIndex3DF32`, and `SimdIndex3DF32View`.
 
 ## [0.37.2](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.1...psi-v0.37.2) - 2026-11-27
 

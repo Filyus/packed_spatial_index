@@ -4,6 +4,14 @@ All notable changes to `packed_spatial_index_geo` are documented here.
 
 ## [Unreleased]
 
+## [0.34.3](https://github.com/Filyus/packed_spatial_index/compare/psi-geo-v0.34.2...psi-geo-v0.34.3) - 2026-12-04
+
+### API
+
+- **Requires `packed_spatial_index` 0.38.0.** This core release adds
+  aggregate-guided traversal and region aggregation, radius/count queries for
+  `f32` indexes, and early-exit streaming visitors.
+
 ## [0.34.2](https://github.com/Filyus/packed_spatial_index/compare/psi-geo-v0.34.1...psi-geo-v0.34.2) - 2026-11-27
 
 ### API

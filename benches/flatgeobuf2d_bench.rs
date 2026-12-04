@@ -54,11 +54,11 @@ fn build_flatgeobuf(boxes: &[[f64; 4]]) -> PackedRTree {
     let mut nodes = flatgeobuf_nodes(boxes);
     let extent = calc_extent(&nodes);
     hilbert_sort(&mut nodes, &extent);
-    PackedRTree::build(&nodes, &extent, NODE_SIZE as u16).unwrap()
+    PackedRTree::build(nodes, &extent, NODE_SIZE as u16).unwrap()
 }
 
 fn build_flatgeobuf_presorted(nodes: &[NodeItem], extent: &NodeItem) -> PackedRTree {
-    PackedRTree::build(nodes, extent, NODE_SIZE as u16).unwrap()
+    PackedRTree::build(nodes.to_vec(), extent, NODE_SIZE as u16).unwrap()
 }
 
 fn build_static_aabb(boxes: &[[f64; 4]]) -> StaticAABB2DIndex<f64> {

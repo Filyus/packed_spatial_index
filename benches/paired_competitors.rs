@@ -75,7 +75,7 @@ fn build_flatgeobuf(boxes: &[[f64; 4]]) -> PackedRTree {
         .collect();
     let extent = calc_extent(&nodes);
     hilbert_sort(&mut nodes, &extent);
-    PackedRTree::build(&nodes, &extent, NODE_SIZE as u16).unwrap()
+    PackedRTree::build(nodes, &extent, NODE_SIZE as u16).unwrap()
 }
 
 fn build_static_aabb(boxes: &[[f64; 4]]) -> StaticAABB2DIndex<f64> {

@@ -54,7 +54,7 @@ fast_hilbert = "2.1.0"
 criterion = { version = "0.8.2", features = ["html_reports"] }
 # Minimal executor to drive async streaming tests (no runtime in the crate).
 pollster = "1"
-flatgeobuf = { version = "6.0.1", default-features = false }
+flatgeobuf = { version = "6.1.0", default-features = false }
 nalgebra = { version = "0.34.2", default-features = false, features = ["std"] }
 proptest = "1"
 rand = "0.10.2"

@@ -775,6 +775,84 @@ when heavy items are spread through the tree. When the heaviest items sit just
 outside the window, the node maxes near its edge promise weights the window does
 not hold and the descent opens those nodes for nothing.
 
+## Aggregate-guided pruning
+
+When a query needs to prune or bulk-accept subtrees by **both** geometry and
+per-item attributes — LOD selection by screen-space size, visibility masks,
+range + threshold filters — use `search_with_aggregates_each`. It is available
+on every `f64` and `f32` frontend that carries an `AGGR` chunk (owned, SIMD, and
+zero-copy views):
+
+```rust
+use std::ops::ControlFlow;
+use packed_spatial_index::{Box2D, Index2DBuilder, NodeDecision};
+
+let mut b = Index2DBuilder::new(3);
+b.add(Box2D::new(0.0, 0.0, 1.0, 1.0));
+b.add(Box2D::new(2.0, 0.0, 3.0, 1.0));
+b.add(Box2D::new(20.0, 0.0, 21.0, 1.0));
+let scales = [0.2, 4.0, 10.0];
+let index = b.aggregate_scalar(&scales).finish()?;
+
+let window = Box2D::new(0.0, 0.0, 10.0, 10.0);
+let mut kept = Vec::new();
+index.search_with_aggregates_each(
+    |bounds, agg| {
+        if !window.overlaps(bounds) {
+            return NodeDecision::Prune;
+        }
+        // Skip whole subtrees whose largest item is still below the threshold.
+        if agg.max.is_some_and(|m| m < 1.0) {
+            return NodeDecision::Prune;
+        }
+        // Single-item leaves: let the visitor run the exact per-item test once.
+        if agg.count <= 1 {
+            return NodeDecision::Descend;
+        }
+        if window.contains(bounds) && agg.min.is_some_and(|m| m >= 1.0) {
+            NodeDecision::AcceptAll
+        } else {
+            NodeDecision::Descend
+        }
+    },
+    |id, covered| {
+        if covered || scales[id] >= 1.0 {
+            kept.push(id);
+        }
+        ControlFlow::<()>::Continue(())
+    },
+);
+assert_eq!(kept, vec![1]);
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+A few patterns that work well in practice:
+
+- **Put static properties in aggregates, keep per-query state in the visitor.**
+  Anything that does not change between queries and reduces to `sum`, `min`,
+  `max`, or bitwise `OR` (item scale/LOD radius, weight, priority, layer bits)
+  belongs in `aggregate_scalar` / `aggregate_mask`, so `decide` can prune whole
+  subtrees with exact bounds (`agg.max`, `agg.min`, `agg.mask`) instead of
+  conservative estimates derived from the node's AABB. State that changes every
+  frame or every query — dynamic visibility flags, interactive clipping cuts,
+  external state tables — should stay outside the index and be checked in the
+  leaf visitor by `id`, where a table lookup is already cheap.
+- **Let single-item leaves (`agg.count <= 1`) pass through to the visitor.**
+  Once a traversal reaches a single item, returning `NodeDecision::Descend`
+  avoids running a coarse node-level test right before the visitor inspects the
+  item's own geometry and payload anyway.
+- **Use `mask` for a second quantized bound when `scalar` is already taken.**
+  `aggregate_mask` folds `u64` values by bitwise `OR`. Besides category bits,
+  you can encode a second bounded quantity into up to 64 buckets (for example,
+  logarithmic scale octaves via `1u64 << bucket`): `mask.trailing_zeros()` and
+  `63 - mask.leading_zeros()` then give the subtree's minimum and maximum
+  bucket without needing a second scalar column.
+- **Why `decide` does not pass an internal `node_index`.** Node positions in
+  the flat array are an internal packing detail (dependent on `node_size`, level
+  order, and owned vs SoA vs view layout). Built-in aggregates replace external
+  per-node tables for static folds across both owned indexes and zero-copy
+  views, while cheap per-query filters belong in the leaf visitor.
+
 ## Estimate before you query
 
 `count` walks to the leaves. `estimate_count` stops above them and answers

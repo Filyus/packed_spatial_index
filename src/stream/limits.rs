@@ -84,6 +84,19 @@ pub struct StreamLimits {
     /// the block small, since it is charged against `max_read_bytes` like any
     /// read. Open-time reads are unaffected.
     pub align_bytes: Option<u64>,
+    /// Async only: maximum combined byte lengths of the range buffers in one
+    /// open or query wave. Aligned queries count both merged blocks and the
+    /// unaligned copies returned to the traversal. Checked before allocating
+    /// those buffers or starting any reads in this wave. Excludes metadata,
+    /// previous waves, traversal state, reader internals and collected results.
+    #[cfg(feature = "async")]
+    pub max_batch_bytes: Option<usize>,
+    /// Async only: bound outstanding reader futures per open or query.
+    /// A wave is issued in groups of at most this size, waiting for each
+    /// group before starting the next. None issues the entire wave together.
+    /// Does not reduce the space needed to hold the completed wave.
+    #[cfg(feature = "async")]
+    pub max_concurrent_reads: Option<std::num::NonZeroUsize>,
 }
 
 /// Running per-query cost counters checked against [`StreamLimits`].
@@ -113,8 +126,14 @@ impl Budget {
     /// Account for one read of `len` bytes; call before issuing it so an
     /// over-budget read is never performed.
     pub(super) fn charge_read(&mut self, len: usize) -> Result<(), StreamError> {
-        self.reads += 1;
-        self.bytes += len as u64;
+        self.reads = self
+            .reads
+            .checked_add(1)
+            .ok_or(StreamError::LimitExceeded)?;
+        self.bytes = self
+            .bytes
+            .checked_add(len as u64)
+            .ok_or(StreamError::LimitExceeded)?;
         if self.limits.max_reads.is_some_and(|m| self.reads > m)
             || self.limits.max_read_bytes.is_some_and(|m| self.bytes > m)
         {

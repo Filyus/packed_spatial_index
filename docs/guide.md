@@ -185,7 +185,7 @@ The empty cells are intentional, not gaps to fill:
 - Streaming covers range and region search (with payloads). kNN, raycast and
   `search_ordered` use a best-first traversal, and what rules it out is **round
   trips, not bytes**. The level-order descent fetches a whole level at once and
-  the async path issues that level's reads concurrently, so a query costs a
+  the async path issues that level's reads concurrently by default, so a query costs a
   handful of *dependent* waves however many reads it makes; a heap cannot name
   the node to open next until the previous node's boxes have arrived, so each of
   its reads is its own wave. Measured on 1M boxes with a frustum holding ~160k of

@@ -104,7 +104,7 @@ including where a spatial database wins, see
 | `simd` *(default)* | `wide` | SoA indexes + SIMD search / raycast (AVX2 / AVX-512) |
 | `f32-storage` | — | compact f32-box indexes (scalar `Index2DF32` / `Index3DF32`; the `SimdIndex*F32` variants also need `simd`) |
 | `stream` | — | query a serialized index over a `RangeReader` (local file or remote object) without loading it whole |
-| `async` | `futures-util` *(implies `stream`)* | query over an `AsyncRangeReader` (browser / edge worker, HTTP range or object storage) |
+| `async` | `futures-util` *(implies `stream`)* | query over an `AsyncRangeReader` with optional [batch byte and concurrency limits](docs/persistence.md#streaming-out-of-core--remote) |
 | `bench-internals` | — | hidden support API for this crate's benchmarks |
 
 Serialization, metadata, and the scalar indexes are always available — no feature

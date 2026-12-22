@@ -187,7 +187,25 @@ The server only needs to honor the HTTP `Range` header — S3, R2, GCS, and most
 CDNs do. For async I/O (a browser `fetch`, or a Cloudflare Worker over R2) enable
 the `async` feature and implement `AsyncRangeReader` the same way; `open_async`,
 `search_async`, `estimate_count_async`, and the async region/payload methods
-mirror sync streaming and issue a level's reads concurrently.
+mirror sync streaming and issue a level's reads concurrently by default.
+
+**Bounding async reads.** Pass `StreamLimits` to `open_with_limits_async`.
+For example, set `limits.max_concurrent_reads = std::num::NonZeroUsize::new(4)`
+and `limits.max_batch_bytes = Some(8 * 1024 * 1024)`. Each open or query
+issues at most four reads at once, waiting for each group before starting
+the next. The whole wave must still fit in 8 MiB of range buffers, even if
+each group fits separately. This includes the speculative head as its own
+wave. A query with `align_bytes` counts the merged block buffers plus the
+logical copies returned to the traversal. Two reads of 2 and 3 bytes in
+one 16-byte block cost one read and 16 bytes of query I/O, but require a
+21-byte batch allowance. With alignment off, count just the fetched bytes.
+
+The driver checks the wave before allocating its range buffers or starting
+its I/O. An excess returns `StreamError::LimitExceeded`. Earlier waves may
+already have run. Neither setting caps the reader's own memory, metadata,
+cached data, traversal state, collected results or other concurrent queries.
+Both default to `None`. A concurrency cap may add round trips to the
+default wave counts below.
 
 ### CORS preflight for browser range reads
 

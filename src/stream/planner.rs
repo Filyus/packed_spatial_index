@@ -151,25 +151,39 @@ pub(super) struct AlignedPlan {
 /// The async reader batches a level's reads this way; the sync reader issues
 /// them one at a time and reuses its last block instead.
 #[cfg(feature = "async")]
-pub(super) fn plan_aligned(reads: &[(u64, usize)], block: u64, data_end: u64) -> AlignedPlan {
+pub(super) fn plan_aligned(
+    reads: &[(u64, usize)],
+    block: u64,
+    data_end: u64,
+) -> Result<AlignedPlan, StreamError> {
     let mut order: Vec<usize> = (0..reads.len()).filter(|&i| reads[i].1 > 0).collect();
     order.sort_unstable_by_key(|&i| reads[i].0);
     let mut fetches: Vec<(u64, u64)> = Vec::new();
     let mut place = vec![(usize::MAX, 0); reads.len()];
     for i in order {
         let (offset, len) = reads[i];
-        let (lo, hi) = align_span(offset, offset + len as u64, block, data_end);
+        let end = offset
+            .checked_add(len as u64)
+            .ok_or(StreamError::LimitExceeded)?;
+        let (lo, hi) = align_span(offset, end, block, data_end);
         match fetches.last_mut() {
             // Aligned spans that overlap share at least one block.
             Some((_, end)) if lo < *end => *end = (*end).max(hi),
             _ => fetches.push((lo, hi)),
         }
         let at = fetches.len() - 1;
-        place[i] = (at, (offset - fetches[at].0) as usize);
+        place[i] = (
+            at,
+            usize::try_from(offset - fetches[at].0).map_err(|_| StreamError::LimitExceeded)?,
+        );
     }
     let fetches = fetches
         .into_iter()
-        .map(|(lo, hi)| (lo, (hi - lo) as usize))
-        .collect();
-    AlignedPlan { fetches, place }
+        .map(|(lo, hi)| {
+            usize::try_from(hi - lo)
+                .map(|len| (lo, len))
+                .map_err(|_| StreamError::LimitExceeded)
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(AlignedPlan { fetches, place })
 }

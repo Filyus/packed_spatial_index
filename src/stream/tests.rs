@@ -2125,6 +2125,19 @@ fn async_reads_a_level_concurrently() {
         peak > 1,
         "expected concurrent reads, peak in-flight was {peak}"
     );
+
+    let reader = stream.core.reader;
+    reader.peak.set(0);
+    let limits = StreamLimits {
+        max_concurrent_reads: std::num::NonZeroUsize::new(1),
+        max_batch_bytes: Some(4 * 1024 * 1024),
+        ..Default::default()
+    };
+    let capped = pollster::block_on(StreamIndex2D::open_with_limits_async(reader, limits)).unwrap();
+    let mut limited = pollster::block_on(capped.search_async(query)).unwrap();
+    limited.sort_unstable();
+    assert_eq!(limited, want);
+    assert_eq!(capped.core.reader.peak.get(), 1);
 }
 
 #[cfg(feature = "async")]

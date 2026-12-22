@@ -17,13 +17,16 @@ use super::{
     StreamIndex3DF32, StreamLimits, parse_box2d, parse_box2d_f32, parse_box3d, parse_box3d_f32,
 };
 
+#[cfg(test)]
+mod tests;
+
 // ---- Async streaming (behind the `async` feature) ----
 //
 // Thin async I/O driver over the shared sans-IO traversal, estimation, and
 // payload state machines in `core.rs`, `open.rs`, and `payload.rs`. Each wave
-// of independent byte ranges is issued concurrently (`read_batch_async` via
-// `try_join_all`), so per-level round trips match the wave depth while
-// predicates and callbacks stay synchronous.
+// of independent byte ranges is checked before allocation and issued
+// concurrently by default. A concurrency cap splits it into sequential
+// groups. Predicates and callbacks stay synchronous.
 
 /// Async counterpart of [`RangeReader`](super::RangeReader): read a byte range,
 /// returning a future.
@@ -45,6 +48,78 @@ pub trait AsyncRangeReader {
     }
 }
 
+/// Validate lengths before constructing any byte buffers. In particular a
+/// single Vec cannot hold more than isize::MAX bytes, even with no limit.
+fn buffer_bytes(
+    reads: &[(u64, usize)],
+    initial: usize,
+    limit: Option<usize>,
+) -> Result<usize, StreamError> {
+    let mut total = initial;
+    for &(offset, len) in reads {
+        offset
+            .checked_add(len as u64)
+            .ok_or(StreamError::LimitExceeded)?;
+        total = total.checked_add(len).ok_or(StreamError::LimitExceeded)?;
+        if len > isize::MAX as usize || limit.is_some_and(|max| total > max) {
+            return Err(StreamError::LimitExceeded);
+        }
+    }
+    Ok(total)
+}
+
+/// Open uses the same driver, without query alignment or cumulative I/O charges.
+/// Validate the entire wave before issuing even the first concurrency group.
+async fn read_wave<R: AsyncRangeReader>(
+    reader: &R,
+    reads: &[(u64, usize)],
+    limits: StreamLimits,
+    query: Option<(&mut Budget, u64)>,
+) -> Result<Vec<Vec<u8>>, StreamError> {
+    let logical = buffer_bytes(reads, 0, limits.max_batch_bytes)?;
+    let aligned = match (&query, limits.align_bytes) {
+        (Some((_, end)), Some(block)) if block > 0 => Some(plan_aligned(reads, block, *end)?),
+        _ => None,
+    };
+    let physical = if let Some(plan) = &aligned {
+        buffer_bytes(&plan.fetches, logical, limits.max_batch_bytes)?;
+        plan.fetches.as_slice()
+    } else {
+        reads
+    };
+    if let Some((budget, _)) = query {
+        for &(_, len) in physical {
+            if len > 0 {
+                budget.charge_read(len)?;
+            }
+        }
+    }
+    let mut buffers: Vec<_> = physical.iter().map(|&(_, len)| vec![0u8; len]).collect();
+    let width = limits.max_concurrent_reads.map_or(usize::MAX, |n| n.get());
+    for (ranges, group) in physical.chunks(width).zip(buffers.chunks_mut(width)) {
+        let pending = ranges
+            .iter()
+            .zip(group)
+            .filter(|(_, buf)| !buf.is_empty())
+            .map(|(&(offset, _), buf)| reader.read_exact_at(offset, buf));
+        futures_util::future::try_join_all(pending).await?;
+    }
+    let Some(AlignedPlan { place, .. }) = aligned else {
+        return Ok(buffers);
+    };
+    Ok(reads
+        .iter()
+        .zip(place)
+        .map(|(&(_, len), (at, within))| {
+            if len == 0 {
+                Vec::new()
+            } else {
+                buffers[at][within..within + len].to_vec()
+            }
+        })
+        .collect())
+}
+
 #[cfg(feature = "async")]
 impl<R: AsyncRangeReader> StreamCore<R> {
     /// Async mirror of [`open`](StreamCore::open) over the same [`plan_open`],
@@ -59,7 +134,9 @@ impl<R: AsyncRangeReader> StreamCore<R> {
     ) -> Result<Self, StreamError> {
         let file_len = reader.len();
         let mut bytes = OpenBytes::default();
-        let mut head = vec![0u8; head_len(&limits, file_len)];
+        let len = head_len(&limits, file_len);
+        buffer_bytes(&[(0, len)], 0, limits.max_batch_bytes)?;
+        let mut head = vec![0u8; len];
         match reader.read_exact_at(0, &mut head).await {
             Ok(()) => bytes.insert(0, head),
             // See the sync `open`: a short source of unknown length.
@@ -86,15 +163,7 @@ impl<R: AsyncRangeReader> StreamCore<R> {
                 true,
             )? {
                 OpenStep::Read(reads) => {
-                    let mut bufs: Vec<Vec<u8>> =
-                        reads.iter().map(|&(_, len)| vec![0u8; len]).collect();
-                    let fetches = reads
-                        .iter()
-                        .zip(bufs.iter_mut())
-                        .map(|(&(offset, _), buf)| {
-                            reader.read_exact_at(offset, buf.as_mut_slice())
-                        });
-                    futures_util::future::try_join_all(fetches).await?;
+                    let bufs = read_wave(&reader, &reads, limits, None).await?;
                     for (&(offset, _), buf) in reads.iter().zip(bufs) {
                         bytes.insert(offset, buf);
                     }
@@ -104,49 +173,18 @@ impl<R: AsyncRangeReader> StreamCore<R> {
         }
     }
 
-    /// Fetch a batch of independent `(offset, len)` reads concurrently,
-    /// charging `budget` and return one buffer per read (empty reads cost
-    /// nothing). With [`StreamLimits::align_bytes`] set, each read widens to
-    /// whole blocks and reads sharing a block share one fetch.
     async fn read_batch_async(
         &self,
         reads: &[(u64, usize)],
         budget: &mut Budget,
     ) -> Result<Vec<Vec<u8>>, StreamError> {
-        let Some(block) = self.align_block() else {
-            let mut bufs: Vec<Vec<u8>> = reads.iter().map(|&(_, len)| vec![0u8; len]).collect();
-            for buf in bufs.iter().filter(|buf| !buf.is_empty()) {
-                budget.charge_read(buf.len())?;
-            }
-            let fetches = reads
-                .iter()
-                .zip(bufs.iter_mut())
-                .filter(|(_, buf)| !buf.is_empty())
-                .map(|(&(offset, _), buf)| self.reader.read_exact_at(offset, buf.as_mut_slice()));
-            futures_util::future::try_join_all(fetches).await?;
-            return Ok(bufs);
-        };
-        let AlignedPlan { fetches, place } = plan_aligned(reads, block, self.data_end);
-        let mut fetched: Vec<Vec<u8>> = fetches.iter().map(|&(_, len)| vec![0u8; len]).collect();
-        for buf in &fetched {
-            budget.charge_read(buf.len())?;
-        }
-        let pending = fetches
-            .iter()
-            .zip(fetched.iter_mut())
-            .map(|(&(offset, _), buf)| self.reader.read_exact_at(offset, buf.as_mut_slice()));
-        futures_util::future::try_join_all(pending).await?;
-        Ok(reads
-            .iter()
-            .zip(place)
-            .map(|(&(_, len), (at, within))| {
-                if len == 0 {
-                    Vec::new()
-                } else {
-                    fetched[at][within..within + len].to_vec()
-                }
-            })
-            .collect())
+        read_wave(
+            &self.reader,
+            reads,
+            self.limits,
+            Some((budget, self.data_end)),
+        )
+        .await
     }
 
     /// Execute one planned gather wave concurrently (`try_join_all`).

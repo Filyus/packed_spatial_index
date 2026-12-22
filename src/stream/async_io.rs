@@ -305,6 +305,7 @@ impl<R: AsyncRangeReader> StreamCore<R> {
             &indices,
             self.num_items,
             self.coalesce_gap(),
+            self.limits.payload_body_gap_bytes,
         );
         self.run_waves_async(machine, &mut budget, emit).await
     }

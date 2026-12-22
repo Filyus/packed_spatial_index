@@ -909,6 +909,8 @@ fn out_of_order_payload_offset_is_rejected() {
     }
 }
 
+mod payload_gaps;
+
 // ---- Payload ----
 
 /// Build a random index plus a variable-length payload per item; return the

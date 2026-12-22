@@ -57,6 +57,13 @@ pub struct StreamLimits {
     /// local file. Bounded by `max_read_bytes`, so a broad query still aborts
     /// rather than over-reading unbounded.
     pub coalesce_gap_bytes: Option<u64>,
+    /// Direct variable-width payload queries only: after reading the offset
+    /// table, group bodies by the actual byte gap between them. A gap equal
+    /// to this limit still joins. Zero joins touching bodies. None preserves
+    /// one body read per offset-table run. Independent of the offset-table
+    /// limit, fixed records, prefix scans and explicit rank reads. Applied
+    /// before block alignment. Use max_read_bytes to bound total I/O.
+    pub payload_body_gap_bytes: Option<u64>,
     /// Max byte gap between two payload *prefixes* still fetched in one read,
     /// for the prefix-visiting queries. `None` keeps the built-in default of
     /// `prefix_len`, which never skips more than one prefix worth of bytes and

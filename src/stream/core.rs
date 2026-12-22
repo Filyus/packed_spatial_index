@@ -861,8 +861,14 @@ impl<R: RangeReader> StreamCore<R> {
         let section = self.payload.as_ref().ok_or(StreamError::NoPayload)?;
         let coalesce_gap = self.coalesce_gap();
         self.traverse(overlaps, |survivors, indices, budget| {
-            let machine =
-                PayloadsMachine::new(section, survivors, indices, self.num_items, coalesce_gap);
+            let machine = PayloadsMachine::new(
+                section,
+                survivors,
+                indices,
+                self.num_items,
+                coalesce_gap,
+                self.limits.payload_body_gap_bytes,
+            );
             self.run_waves(machine, budget, emit)
         })
     }

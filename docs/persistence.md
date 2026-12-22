@@ -326,6 +326,19 @@ so a broad query still aborts rather than over-reading without limit. On a 1M
 file a wide window drops from tens of reads to a handful with both this and a
 roomy directory budget.
 
+Direct variable-width payload queries use `coalesce_gap_bytes` on the offset
+table. By default each offset run yields one body read, even when a skipped
+record is large. Set `StreamLimits::payload_body_gap_bytes = Some(4096)` to
+regroup the selected bodies after decoding the offsets. Gaps up to and
+including 4096 bytes still merge. Zero joins adjacent bodies. The setting
+leaves fixed records, prefix queries and explicit rank reads unchanged.
+
+For example, selecting the outer records of [64 B, 1 MiB, 64 B] with the
+tree cached and no alignment reads 32 B of offsets plus two 64 B bodies
+instead of one 1,048,704 B body range. This trades one extra read for 1 MiB
+saved. Both body reads can share an async wave. Alignment may fetch some
+skipped bytes again, so use `max_read_bytes` for a total physical byte cap.
+
 `StreamLimits::align_bytes` is for a source behind a caching proxy (a CDN,
 nginx `slice`). The proxy keys on the exact byte range, so without it two
 queries that read overlapping ranges never share a cache entry. With a block

@@ -177,6 +177,48 @@ enum PayloadsPhase {
     Done,
 }
 
+// Reuse the offset run storage once all selected offsets are known.
+// Each span is relative to the blob section, in callback order.
+fn plan_blob_reads(
+    spans: &[(u64, u64)],
+    gap: Option<u64>,
+    runs: &mut Vec<(usize, usize)>,
+    reads: &mut Vec<(u64, usize)>,
+    base: u64,
+) -> Result<(), StreamError> {
+    let mut add = |lo, hi: u64| {
+        let len = usize::try_from(hi - lo)
+            .map_err(|_| StreamError::Format(LoadError::IntegerOverflow))?;
+        reads.push((base + lo, len));
+        Ok::<_, StreamError>(())
+    };
+    let Some(gap) = gap else {
+        // Preserve the original one-to-one mapping of offset and body runs.
+        for &(j, k) in runs.iter() {
+            add(spans[j].0, spans[k].1)?;
+        }
+        return Ok(());
+    };
+    runs.clear();
+    let mut j = 0;
+    while j < spans.len() {
+        let (start, mut end) = spans[j];
+        let mut k = j;
+        while k + 1 < spans.len() {
+            let (lo, hi) = spans[k + 1];
+            if lo < start || lo.saturating_sub(end) > gap {
+                break;
+            }
+            end = end.max(hi);
+            k += 1;
+        }
+        runs.push((j, k));
+        add(start, end)?;
+        j = k + 1;
+    }
+    Ok(())
+}
+
 /// Sans-IO wave planner for streaming payloads of surviving leaves (fixed-width
 /// or variable-width).
 pub(super) struct PayloadsMachine<'a> {
@@ -186,7 +228,7 @@ pub(super) struct PayloadsMachine<'a> {
     num_items: usize,
     runs: Vec<(usize, usize)>,
     blob_spans: Vec<(u64, u64)>,
-    item_slices: Vec<(usize, usize)>,
+    body_gap: Option<u64>,
     phase: PayloadsPhase,
 }
 
@@ -197,6 +239,7 @@ impl<'a> PayloadsMachine<'a> {
         indices: &'a [u8],
         num_items: usize,
         coalesce_gap: u64,
+        body_gap: Option<u64>,
     ) -> Self {
         if leaf_positions.is_empty() {
             return Self {
@@ -206,7 +249,7 @@ impl<'a> PayloadsMachine<'a> {
                 num_items,
                 runs: Vec::new(),
                 blob_spans: Vec::new(),
-                item_slices: Vec::new(),
+                body_gap,
                 phase: PayloadsPhase::Done,
             };
         }
@@ -220,13 +263,12 @@ impl<'a> PayloadsMachine<'a> {
                 num_items,
                 runs,
                 blob_spans: Vec::new(),
-                item_slices: Vec::new(),
+                body_gap,
                 phase: PayloadsPhase::NeedFixedBlobs { stride },
             }
         } else {
             let runs = plan_offset_runs(leaf_positions, coalesce_gap);
-            let blob_spans = vec![(0, 0); runs.len()];
-            let item_slices = vec![(0, 0); leaf_positions.len()];
+            let blob_spans = vec![(0, 0); leaf_positions.len()];
             Self {
                 section,
                 leaf_positions,
@@ -234,7 +276,7 @@ impl<'a> PayloadsMachine<'a> {
                 num_items,
                 runs,
                 blob_spans,
-                item_slices,
+                body_gap,
                 phase: PayloadsPhase::NeedOffsets,
             }
         }
@@ -273,9 +315,13 @@ impl<'a, F: FnMut(usize, &[u8])> WaveMachine<F> for PayloadsMachine<'a> {
                 Ok(true)
             }
             PayloadsPhase::ReadingOffsets => {
-                for &(lo, hi) in &self.blob_spans {
-                    reads.push((self.section.blobs_start + lo, (hi - lo) as usize));
-                }
+                plan_blob_reads(
+                    &self.blob_spans,
+                    self.body_gap,
+                    &mut self.runs,
+                    reads,
+                    self.section.blobs_start,
+                )?;
                 self.phase = PayloadsPhase::ReadingBlobs;
                 Ok(true)
             }
@@ -316,7 +362,6 @@ impl<'a, F: FnMut(usize, &[u8])> WaveMachine<F> for PayloadsMachine<'a> {
                 let lo = self.leaf_positions[j];
                 let hi = self.leaf_positions[k];
                 let (blob_lo, blob_hi) = payload_blob_span(buf, lo, hi, self.section.blob_total)?;
-                self.blob_spans[run_idx] = (blob_lo, blob_hi);
                 for (offset, &p) in self.leaf_positions[j..=k].iter().enumerate() {
                     let o0 = read_u64_le_unchecked(buf, (p - lo) * 8);
                     let o1 = read_u64_le_unchecked(buf, (p + 1 - lo) * 8);
@@ -327,8 +372,7 @@ impl<'a, F: FnMut(usize, &[u8])> WaveMachine<F> for PayloadsMachine<'a> {
                     if o0 < blob_lo || o1 < o0 || o1 > blob_hi {
                         return Err(StreamError::Format(LoadError::InvalidTree));
                     }
-                    self.item_slices[j + offset] =
-                        ((o0 - blob_lo) as usize, (o1 - blob_lo) as usize);
+                    self.blob_spans[j + offset] = (o0, o1);
                 }
                 Ok(())
             }
@@ -340,8 +384,9 @@ impl<'a, F: FnMut(usize, &[u8])> WaveMachine<F> for PayloadsMachine<'a> {
                         return Err(StreamError::Format(LoadError::InvalidTree));
                     }
                     budget.charge_item()?;
-                    let (start, end) = self.item_slices[i];
-                    emit(id, &buf[start..end]);
+                    let (start, end) = self.blob_spans[i];
+                    let base = self.blob_spans[j].0;
+                    emit(id, &buf[(start - base) as usize..(end - base) as usize]);
                 }
                 Ok(())
             }
@@ -638,12 +683,6 @@ impl<'a, F: FnMut(PayloadPrefix<'_>)> WaveMachine<F> for PrefixesMachine<'a> {
     }
 }
 
-struct RankBlobSpan {
-    rank: usize,
-    blob_start: u64,
-    blob_end: u64,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RankPhase {
     NeedFixedBlobs { stride: usize },
@@ -660,8 +699,7 @@ pub(super) struct RankPayloadsMachine<'a> {
     coalesce_gap: u64,
     ranks: Vec<usize>,
     runs: Vec<(usize, usize)>,
-    blob_spans: Vec<RankBlobSpan>,
-    blob_runs: Vec<(usize, usize, u64, u64)>,
+    blob_spans: Vec<(u64, u64)>,
     phase: RankPhase,
 }
 
@@ -685,7 +723,6 @@ impl<'a> RankPayloadsMachine<'a> {
                 ranks,
                 runs: Vec::new(),
                 blob_spans: Vec::new(),
-                blob_runs: Vec::new(),
                 phase: RankPhase::Done,
             });
         }
@@ -698,7 +735,6 @@ impl<'a> RankPayloadsMachine<'a> {
                 ranks,
                 runs,
                 blob_spans: Vec::new(),
-                blob_runs: Vec::new(),
                 phase: RankPhase::NeedFixedBlobs { stride },
             })
         } else {
@@ -710,7 +746,6 @@ impl<'a> RankPayloadsMachine<'a> {
                 ranks,
                 runs,
                 blob_spans: Vec::with_capacity(cap),
-                blob_runs: Vec::new(),
                 phase: RankPhase::NeedOffsets,
             })
         }
@@ -747,30 +782,13 @@ impl<'a, F: FnMut(usize, &[u8])> WaveMachine<F> for RankPayloadsMachine<'a> {
                 Ok(true)
             }
             RankPhase::ReadingOffsets => {
-                let gap = self.coalesce_gap;
-                self.blob_runs.clear();
-                let mut j = 0;
-                while j < self.blob_spans.len() {
-                    let run_start = self.blob_spans[j].blob_start;
-                    let mut run_end = self.blob_spans[j].blob_end;
-                    let mut k = j;
-                    while k + 1 < self.blob_spans.len() {
-                        let next = &self.blob_spans[k + 1];
-                        if next.blob_start < run_start
-                            || next.blob_start.saturating_sub(run_end) > gap
-                        {
-                            break;
-                        }
-                        run_end = run_end.max(next.blob_end);
-                        k += 1;
-                    }
-                    self.blob_runs.push((j, k, run_start, run_end));
-                    reads.push((
-                        self.section.blobs_start + run_start,
-                        (run_end - run_start) as usize,
-                    ));
-                    j = k + 1;
-                }
+                plan_blob_reads(
+                    &self.blob_spans,
+                    Some(self.coalesce_gap),
+                    &mut self.runs,
+                    reads,
+                    self.section.blobs_start,
+                )?;
                 self.phase = RankPhase::ReadingBlobs;
                 Ok(true)
             }
@@ -808,22 +826,19 @@ impl<'a, F: FnMut(usize, &[u8])> WaveMachine<F> for RankPayloadsMachine<'a> {
                     if o1 < o0 || o1 > self.section.blob_total {
                         return Err(StreamError::Format(LoadError::InvalidTree));
                     }
-                    self.blob_spans.push(RankBlobSpan {
-                        rank,
-                        blob_start: o0,
-                        blob_end: o1,
-                    });
+                    self.blob_spans.push((o0, o1));
                 }
                 Ok(())
             }
             RankPhase::ReadingBlobs => {
-                let (j, k, blob_lo, _) = self.blob_runs[run_idx];
-                for span in &self.blob_spans[j..=k] {
+                let (j, k) = self.runs[run_idx];
+                let base = self.blob_spans[j].0;
+                for i in j..=k {
                     budget.charge_item()?;
+                    let (start, end) = self.blob_spans[i];
                     emit(
-                        span.rank,
-                        &buf[(span.blob_start - blob_lo) as usize
-                            ..(span.blob_end - blob_lo) as usize],
+                        self.ranks[i],
+                        &buf[(start - base) as usize..(end - base) as usize],
                     );
                 }
                 Ok(())

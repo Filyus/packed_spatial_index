@@ -9,6 +9,8 @@ All notable changes to this crate are documented here.
 - Raycasts preserve nonzero directions whose reciprocals overflow, including
   when a ray starts on a box face. SIMD views honor a zero cutoff in closest-hit
   queries, matching the other frontends.
+- Distance joins and unordered radius searches compare extreme finite radii
+  without losing the distance to squared underflow or overflow.
 
 ### Performance
 

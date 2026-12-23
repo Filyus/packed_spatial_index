@@ -14,7 +14,7 @@ use std::collections::BinaryHeap;
 use std::ops::ControlFlow;
 
 use crate::estimate::{box_fraction_2d, box_fraction_3d};
-use crate::geometry::{Box2D, Box3D};
+use crate::geometry::{Box2D, Box3D, axis_gap};
 use crate::index2d::{MASK_CHUNK, MASK_PAYS_IN_2D};
 use crate::range::{collect_region, search_region_each};
 use crate::tree_access::{TreeAccess, leaf_range};
@@ -65,62 +65,103 @@ impl PairTest<Box3D> for OverlapTest {
 #[derive(Clone, Copy)]
 pub(crate) struct DistanceTest {
     eps_squared: f64,
+    scale: f64,
 }
 
+// Exact powers of two. Scaling up also makes the square of the smallest
+// positive f64 normal, so a zero radius cannot match a nonzero axis gap.
+// Scaling down leaves the square of even the largest finite radius finite.
+const SCALE_UP: f64 = f64::from_bits(1623_u64 << 52); // 2^600
+const SCALE_DOWN: f64 = f64::from_bits(423_u64 << 52); // 2^-600
+
 impl DistanceTest {
-    /// A negative or NaN `max_distance` matches nothing (distances are never
-    /// negative), which falls out of comparing against `-1.0`.
+    // Ranked closest-pair traversal still works in unscaled squared units.
+    // Keep its zero shortcut in the same units as its heap and seed bound.
+    const RANKED_ZERO: Self = Self {
+        eps_squared: 0.0,
+        scale: 1.0,
+    };
+
+    /// A negative or NaN radius matches nothing. For an extreme finite radius,
+    /// normalize both sides of the squared comparison by the same power of two.
     #[inline]
     pub(crate) fn new(max_distance: f64) -> Self {
-        Self {
-            eps_squared: if max_distance >= 0.0 {
-                max_distance * max_distance
-            } else {
-                -1.0
-            },
+        if max_distance.is_nan() || max_distance < 0.0 {
+            return Self {
+                eps_squared: -1.0,
+                scale: 1.0,
+            };
         }
+        let squared = max_distance * max_distance;
+        let scale = if squared < f64::MIN_POSITIVE {
+            SCALE_UP
+        } else if squared.is_infinite() && max_distance.is_finite() {
+            SCALE_DOWN
+        } else {
+            1.0
+        };
+        let scaled = max_distance * scale;
+        Self {
+            eps_squared: scaled * scaled,
+            scale,
+        }
+    }
+
+    #[inline]
+    fn within<const N: usize>(&self, gaps: [f64; N]) -> bool {
+        let gaps = if self.scale == 1.0 {
+            gaps
+        } else {
+            gaps.map(|gap| gap * self.scale)
+        };
+        let mut squared = gaps[0] * gaps[0];
+        for &gap in &gaps[1..] {
+            squared += gap * gap;
+        }
+        squared <= self.eps_squared
     }
 }
 
-/// Square of the farthest-corner distance between two boxes: an upper bound on
-/// the distance between any point of one and any point of the other.
-///
-/// Join-specific math, kept local: only the leaf fast path needs the far
-/// corner, and `geometry` carries no upper-bound primitive.
+/// Largest separation between any point of each interval along one axis.
+/// Used for the whole-subtree accept bound, while `axis_gap` is the prune bound.
 #[inline]
-fn far_distance_squared_2d(a: Box2D, b: Box2D) -> f64 {
-    let dx = (b.max_x - a.min_x).max(a.max_x - b.min_x);
-    let dy = (b.max_y - a.min_y).max(a.max_y - b.min_y);
-    dx * dx + dy * dy
-}
-
-#[inline]
-fn far_distance_squared_3d(a: Box3D, b: Box3D) -> f64 {
-    let dx = (b.max_x - a.min_x).max(a.max_x - b.min_x);
-    let dy = (b.max_y - a.min_y).max(a.max_y - b.min_y);
-    let dz = (b.max_z - a.min_z).max(a.max_z - b.min_z);
-    dx * dx + dy * dy + dz * dz
+fn far_axis_gap(a_min: f64, a_max: f64, b_min: f64, b_max: f64) -> f64 {
+    (b_max - a_min).max(a_max - b_min)
 }
 
 impl PairTest<Box2D> for DistanceTest {
     #[inline]
     fn keeps(&self, a: Box2D, b: Box2D) -> bool {
-        a.distance_squared_to_box(b) <= self.eps_squared
+        self.within([
+            axis_gap(a.min_x, a.max_x, b.min_x, b.max_x),
+            axis_gap(a.min_y, a.max_y, b.min_y, b.max_y),
+        ])
     }
     #[inline]
-    fn covers(&self, leaf: Box2D, subtree: Box2D) -> bool {
-        far_distance_squared_2d(leaf, subtree) <= self.eps_squared
+    fn covers(&self, a: Box2D, b: Box2D) -> bool {
+        self.within([
+            far_axis_gap(a.min_x, a.max_x, b.min_x, b.max_x),
+            far_axis_gap(a.min_y, a.max_y, b.min_y, b.max_y),
+        ])
     }
 }
 
 impl PairTest<Box3D> for DistanceTest {
     #[inline]
     fn keeps(&self, a: Box3D, b: Box3D) -> bool {
-        a.distance_squared_to_box(b) <= self.eps_squared
+        self.within([
+            axis_gap(a.min_x, a.max_x, b.min_x, b.max_x),
+            axis_gap(a.min_y, a.max_y, b.min_y, b.max_y),
+            axis_gap(a.min_z, a.max_z, b.min_z, b.max_z),
+        ])
     }
     #[inline]
-    fn covers(&self, leaf: Box3D, subtree: Box3D) -> bool {
-        far_distance_squared_3d(leaf, subtree) <= self.eps_squared
+    fn covers(&self, a: Box3D, b: Box3D) -> bool {
+        self.within([
+            far_axis_gap(a.min_x, a.max_x, b.min_x, b.max_x),
+            far_axis_gap(a.min_y, a.max_y, b.min_y, b.max_y),
+            far_axis_gap(a.min_z, a.max_z, b.min_z, b.max_z),
+        ])
     }
 }
 
@@ -1116,7 +1157,7 @@ where
     DistanceTest: PairTest<T::Bounds>,
 {
     let mut top = TopPairs::new(k, 0.0);
-    let _ = join_core::<(), _, _, _, _>(a, b, DistanceTest::new(0.0), |i, j| {
+    let _ = join_core::<(), _, _, _, _>(a, b, DistanceTest::RANKED_ZERO, |i, j| {
         top.offer(0.0, i, j);
         ControlFlow::Continue(())
     });
@@ -1130,7 +1171,7 @@ where
     DistanceTest: PairTest<T::Bounds>,
 {
     let mut top = TopPairs::new(k, 0.0);
-    let _ = pairs_core::<(), _, _, _>(tree, DistanceTest::new(0.0), |i, j| {
+    let _ = pairs_core::<(), _, _, _>(tree, DistanceTest::RANKED_ZERO, |i, j| {
         top.offer(0.0, i.min(j), i.max(j));
         ControlFlow::Continue(())
     });

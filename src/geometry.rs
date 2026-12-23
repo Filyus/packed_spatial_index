@@ -712,7 +712,7 @@ fn axis_distance(point: f64, min: f64, max: f64) -> f64 {
 /// this per node and lets the distance join run its prune phase without a
 /// mispredicting branch per child pair.
 #[inline]
-fn axis_gap(a_min: f64, a_max: f64, b_min: f64, b_max: f64) -> f64 {
+pub(crate) fn axis_gap(a_min: f64, a_max: f64, b_min: f64, b_max: f64) -> f64 {
     (a_min - b_max).max(b_min - a_max).max(0.0)
 }
 

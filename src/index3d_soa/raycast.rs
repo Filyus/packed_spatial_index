@@ -10,6 +10,7 @@ use crate::{
     index2d::frame,
     neighbors::{NeighborNodeState, NeighborState, NeighborWorkspace},
     ray::{Ray3D, SLAB_FAR_SCALE, SLAB_NEAR_SCALE, inclusive_ray_cutoff},
+    raycast as scalar_raycast,
     traversal::{SearchWorkspace, upper_bound_level},
 };
 
@@ -41,6 +42,19 @@ impl SimdIndex3D {
         ray: Ray3D,
         workspace: &mut NeighborWorkspace,
     ) -> Option<(usize, f64)> {
+        if ray.has_overflowing_reciprocal() {
+            return scalar_raycast::closest_hit(
+                self.min_xs.len(),
+                self.num_items,
+                self.node_size,
+                ray.max_distance,
+                |pos| self.level_bounds[upper_bound_level(&self.level_bounds, pos)],
+                |pos| self.indices[pos],
+                |pos| ray.enter_t(self.box_at_soa(pos)),
+                &mut workspace.node_queue,
+            );
+        }
+
         #[cfg(target_arch = "x86_64")]
         {
             if std::is_x86_feature_detected!("avx512f") {
@@ -538,6 +552,23 @@ impl SimdIndex3D {
     }
 
     fn raycast_collect_wide(&self, ray: Ray3D, results: &mut Vec<usize>, stack: &mut Vec<usize>) {
+        if ray.has_overflowing_reciprocal() {
+            scalar_raycast::collect_hits::<true>(
+                self.min_xs.len(),
+                self.num_items,
+                self.node_size,
+                self.level_bounds.len(),
+                |level| self.level_bounds[level],
+                |pos| self.indices[pos],
+                |pos| ray.intersects_box(self.box_at_soa(pos)),
+                false, // Match the SoA all-hits traversal's child push order.
+                |_| {},
+                results,
+                stack,
+            );
+            return;
+        }
+
         results.clear();
         stack.clear();
         if self.num_items == 0
@@ -935,6 +966,19 @@ impl SimdIndex3D {
             return false;
         }
         let mut stack = crate::traversal::ScratchStack::take();
+        if ray.has_overflowing_reciprocal() {
+            return scalar_raycast::any_hit::<true>(
+                self.min_xs.len(),
+                self.num_items,
+                self.node_size,
+                self.level_bounds.len(),
+                |level| self.level_bounds[level],
+                |pos| self.indices[pos],
+                |pos| ray.intersects_box(self.box_at_soa(pos)),
+                &mut stack,
+            );
+        }
+
         #[cfg(target_arch = "x86_64")]
         {
             if KERNEL >= 1 && !ray.has_zero_direction() {

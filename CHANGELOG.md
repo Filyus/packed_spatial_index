@@ -4,6 +4,12 @@ All notable changes to this crate are documented here.
 
 ## [Unreleased]
 
+### Search
+
+- Raycasts preserve nonzero directions whose reciprocals overflow, including
+  when a ray starts on a box face. SIMD views honor a zero cutoff in closest-hit
+  queries, matching the other frontends.
+
 ### Performance
 
 - Anti-join distance queries reuse the traversal stack across input items.

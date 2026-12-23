@@ -4100,7 +4100,7 @@ impl SimdIndex3DView<'_> {
         }
         let root = self.num_nodes - 1;
         let root_t = ray.enter_t(self.box_at(root))?;
-        let mut best_t = ray.max_distance;
+        let mut best_t = crate::ray::inclusive_ray_cutoff(ray.max_distance);
         let mut best_index = None;
         queue.push(NeighborNodeState::new(root, root_t));
 

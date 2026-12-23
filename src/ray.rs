@@ -111,6 +111,14 @@ impl Ray2D {
             || self.dir_y.is_subnormal()
     }
 
+    /// A moving axis whose reciprocal cannot be used in a multiply-only slab.
+    #[cfg(feature = "simd")]
+    #[inline]
+    pub(crate) fn has_overflowing_reciprocal(self) -> bool {
+        (self.inv_dir_x.is_infinite() && self.dir_x != 0.0)
+            || (self.inv_dir_y.is_infinite() && self.dir_y != 0.0)
+    }
+
     #[inline]
     pub(crate) fn has_non_finite_component(self) -> bool {
         !self.origin.x.is_finite()
@@ -254,6 +262,15 @@ impl Ray3D {
             || self.dir_x.is_subnormal()
             || self.dir_y.is_subnormal()
             || self.dir_z.is_subnormal()
+    }
+
+    /// A moving axis whose reciprocal cannot be used in a multiply-only slab.
+    #[cfg(feature = "simd")]
+    #[inline]
+    pub(crate) fn has_overflowing_reciprocal(self) -> bool {
+        (self.inv_dir_x.is_infinite() && self.dir_x != 0.0)
+            || (self.inv_dir_y.is_infinite() && self.dir_y != 0.0)
+            || (self.inv_dir_z.is_infinite() && self.dir_z != 0.0)
     }
 
     #[inline]
@@ -528,8 +545,14 @@ fn slab(
         return origin >= min && origin <= max;
     }
 
-    let mut near = (min - origin) * inverse;
-    let mut far = (max - origin) * inverse;
+    let (mut near, mut far) = if inverse.is_infinite() {
+        // A nonzero subnormal can have an infinite reciprocal even when the
+        // slab parameters are finite. Divide to preserve both the sign and
+        // the zero parameter at a face.
+        ((min - origin) / direction, (max - origin) / direction)
+    } else {
+        ((min - origin) * inverse, (max - origin) * inverse)
+    };
     if near > far {
         core::mem::swap(&mut near, &mut far);
     }

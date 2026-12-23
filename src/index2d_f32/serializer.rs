@@ -1,7 +1,7 @@
 use super::Index2DF32;
 use crate::{
     f32_storage::{F32ColumnRefs2D, write_columns2d},
-    persistence::{MetaFields, PayloadError},
+    persistence::{MetaFields, PayloadError, SerializerPayloads},
     triangle::{Triangle2, records_as_bytes},
 };
 
@@ -11,8 +11,7 @@ use crate::{
 /// [`Serializer2D`](crate::Serializer2D).
 pub struct Serializer2DF32<'a> {
     index: &'a Index2DF32,
-    payloads: Option<Vec<&'a [u8]>>,
-    record_stride: Option<u32>,
+    payloads: SerializerPayloads<'a>,
     interleaved: bool,
     /// `Some(len)` also writes a contiguous copy of each blob's first `len`
     /// bytes, so a prefix scan reads runs instead of one range per match.
@@ -24,8 +23,7 @@ impl<'a> Serializer2DF32<'a> {
     pub(super) fn new(index: &'a Index2DF32) -> Self {
         Self {
             index,
-            payloads: None,
-            record_stride: None,
+            payloads: SerializerPayloads::default(),
             prefix_len: None,
             interleaved: false,
             meta: MetaFields::default(),
@@ -34,7 +32,7 @@ impl<'a> Serializer2DF32<'a> {
 
     /// Attach one opaque payload blob per item, in item order.
     pub fn payloads<P: AsRef<[u8]>>(mut self, payloads: &'a [P]) -> Self {
-        self.payloads = Some(payloads.iter().map(|p| p.as_ref()).collect());
+        self.payloads.set_blobs(payloads);
         self
     }
 
@@ -52,13 +50,13 @@ impl<'a> Serializer2DF32<'a> {
     /// Attach a fixed-width payload: `flat` is `num_items * stride` bytes (one
     /// `stride`-byte record per item). See
     /// [`Serializer2D::records`](crate::Serializer2D::records).
+    ///
+    /// A zero stride is only accepted for an empty index and empty input, which
+    /// is encoded as an empty variable-width payload. Invalid lengths or
+    /// strides are reported by the final serialization call.
     pub fn records(mut self, stride: usize, flat: &'a [u8]) -> Self {
-        self.record_stride = Some(stride as u32);
-        self.payloads = Some(if stride == 0 {
-            Vec::new()
-        } else {
-            flat.chunks_exact(stride).collect()
-        });
+        self.payloads
+            .set_records(self.index.num_items, stride, flat);
         self
     }
 
@@ -114,7 +112,7 @@ impl<'a> Serializer2DF32<'a> {
     /// Serialize into a reused buffer (cleared first).
     pub fn to_bytes_into(self, out: &mut Vec<u8>) -> Result<(), PayloadError> {
         let idx = self.index;
-        let record_stride = self.record_stride;
+        let (payloads, record_stride) = self.payloads.into_parts()?;
         let interleaved = self.interleaved;
         write_columns2d(
             out,
@@ -128,7 +126,7 @@ impl<'a> Serializer2DF32<'a> {
                 indices: &idx.indices,
             },
             interleaved,
-            self.payloads.as_deref(),
+            payloads.as_deref(),
             record_stride,
             self.prefix_len,
             &self.meta,

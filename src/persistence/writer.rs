@@ -398,6 +398,82 @@ impl<'a> ByteWriter<'a> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct SerializerPayloads<'a> {
+    blobs: Option<Vec<&'a [u8]>>,
+    stride: Option<u32>,
+    error: Option<PayloadError>,
+}
+
+type PayloadParts<'a> = (Option<Vec<&'a [u8]>>, Option<u32>);
+
+impl<'a> SerializerPayloads<'a> {
+    pub(crate) fn set_blobs<P: AsRef<[u8]>>(&mut self, payloads: &'a [P]) {
+        self.blobs = Some(payloads.iter().map(|p| p.as_ref()).collect());
+        self.error = None;
+    }
+
+    pub(crate) fn set_records(&mut self, count: usize, stride: usize, flat: &'a [u8]) {
+        *self = match Self::from_records(count, stride, flat) {
+            Ok(payloads) => payloads,
+            Err(error) => Self {
+                error: Some(error),
+                ..Self::default()
+            },
+        };
+    }
+
+    fn from_records(count: usize, stride: usize, flat: &'a [u8]) -> Result<Self, PayloadError> {
+        let stride_u32 = u32::try_from(stride).map_err(|_| PayloadError::TooLarge)?;
+        if stride == 0 {
+            if !flat.is_empty() {
+                return Err(PayloadError::RecordSizeMismatch {
+                    stride,
+                    got: flat.len(),
+                });
+            }
+            if count != 0 {
+                return Err(PayloadError::CountMismatch {
+                    expected: count,
+                    got: 0,
+                });
+            }
+            // Zero is the wire sentinel for a variable-width payload.
+            return Ok(Self {
+                blobs: Some(Vec::new()),
+                ..Self::default()
+            });
+        }
+
+        let len = count.checked_mul(stride).ok_or(PayloadError::TooLarge)?;
+        if flat.len() != len {
+            let got = flat.len() / stride;
+            if got != count {
+                return Err(PayloadError::CountMismatch {
+                    expected: count,
+                    got,
+                });
+            }
+            return Err(PayloadError::RecordSizeMismatch {
+                stride,
+                got: flat.len() % stride,
+            });
+        }
+        Ok(Self {
+            blobs: Some(flat.chunks_exact(stride).collect()),
+            stride: Some(stride_u32),
+            error: None,
+        })
+    }
+
+    pub(crate) fn into_parts(self) -> Result<PayloadParts<'a>, PayloadError> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok((self.blobs, self.stride)),
+        }
+    }
+}
+
 /// Frame a `TREE` chunk (+ optional `PYLD` / `PFIX` / `META`) into a container
 /// in `out`. The dimension-specific node bytes are written by `write_nodes`,
 /// called once after the `TREE` descriptor; everything else (sizing, directory,

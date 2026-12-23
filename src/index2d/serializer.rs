@@ -1,6 +1,6 @@
 use super::Index2D;
 use crate::{
-    persistence::{MetaFields, PayloadError, write_index_container},
+    persistence::{MetaFields, PayloadError, SerializerPayloads, write_index_container},
     triangle::{Triangle2, records_as_bytes},
 };
 
@@ -14,9 +14,7 @@ use crate::{
 pub struct Serializer2D<'a> {
     index: &'a Index2D,
     interleaved: bool,
-    payloads: Option<Vec<&'a [u8]>>,
-    /// `Some(stride)` selects the fixed-width (table-less) payload layout.
-    record_stride: Option<u32>,
+    payloads: SerializerPayloads<'a>,
     /// `Some(len)` also writes a contiguous copy of each blob's first `len`
     /// bytes, so a prefix scan reads runs instead of one range per match.
     prefix_len: Option<u32>,
@@ -28,8 +26,7 @@ impl<'a> Serializer2D<'a> {
         Self {
             index,
             interleaved: false,
-            payloads: None,
-            record_stride: None,
+            payloads: SerializerPayloads::default(),
             prefix_len: None,
             meta: MetaFields::default(),
         }
@@ -37,7 +34,7 @@ impl<'a> Serializer2D<'a> {
 
     /// Attach one opaque payload blob per item, in item order.
     pub fn payloads<P: AsRef<[u8]>>(mut self, payloads: &'a [P]) -> Self {
-        self.payloads = Some(payloads.iter().map(|p| p.as_ref()).collect());
+        self.payloads.set_blobs(payloads);
         self
     }
 
@@ -47,13 +44,13 @@ impl<'a> Serializer2D<'a> {
     /// the offset table is dropped (the reader addresses record `r` by
     /// arithmetic), which shrinks the file and lets a view borrow the records as
     /// a zero-copy typed slice. `flat.len()` must be `num_items * stride`.
+    ///
+    /// A zero stride is only accepted for an empty index and empty input, which
+    /// is encoded as an empty variable-width payload. Invalid lengths or
+    /// strides are reported by the final serialization call.
     pub fn records(mut self, stride: usize, flat: &'a [u8]) -> Self {
-        self.record_stride = Some(stride as u32);
-        self.payloads = Some(if stride == 0 {
-            Vec::new()
-        } else {
-            flat.chunks_exact(stride).collect()
-        });
+        self.payloads
+            .set_records(self.index.num_items, stride, flat);
         self
     }
 
@@ -121,7 +118,7 @@ impl<'a> Serializer2D<'a> {
     pub fn to_bytes_into(self, out: &mut Vec<u8>) -> Result<(), PayloadError> {
         let idx = self.index;
         let interleaved = self.interleaved;
-        let record_stride = self.record_stride;
+        let (payloads, record_stride) = self.payloads.into_parts()?;
         write_index_container(
             out,
             2,
@@ -139,7 +136,7 @@ impl<'a> Serializer2D<'a> {
                 bytes.write_box2d_slice(&idx.entries);
                 bytes.write_usize_slice_as_u64(&idx.indices);
             },
-            self.payloads.as_deref(),
+            payloads.as_deref(),
             record_stride,
             self.prefix_len,
             &idx.indices[..idx.num_items],

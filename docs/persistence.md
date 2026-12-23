@@ -74,6 +74,9 @@ for `Triangle2D` / `Triangle3D` and the compact `Triangle2DF32` /
 `Triangle3DF32` — stores a **fixed-width** payload. There is no offset table, so
 the file is smaller, a streamed query reads one fewer time, and a view can
 borrow the records as a zero-copy typed slice.
+Pass exactly one full record per item. Serialization returns a `PayloadError`
+if the byte length or stride is invalid. An empty index may use stride zero
+with an empty slice, which writes an empty variable-width payload.
 
 You do not have to notice this yourself. If the blobs handed to `.payloads(..)`
 all turn out to be the same non-zero size, the serializer selects the same

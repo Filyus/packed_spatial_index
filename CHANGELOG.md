@@ -10,6 +10,10 @@ All notable changes to this crate are documented here.
 
 ### Persistence
 
+- Fixed-width payload serializers reject extra or incomplete bytes and strides
+  that cannot be stored in the format. Empty indexes with zero stride now
+  round-trip with an empty variable-width payload.
+
 - Synchronous streaming queries check read limits before allocating range
   buffers and return `LimitExceeded` when a read buffer cannot be allocated.
 

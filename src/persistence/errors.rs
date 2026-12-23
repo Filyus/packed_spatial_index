@@ -70,7 +70,7 @@ pub enum PayloadError {
         /// Number of payloads supplied.
         got: usize,
     },
-    /// The combined payload size overflows the serialized-length calculation.
+    /// The payload size or record stride cannot be represented by the serializer.
     TooLarge,
     /// A fixed-width record's length does not equal the declared stride.
     RecordSizeMismatch {

@@ -1326,12 +1326,25 @@ pub(crate) fn any_within_core<T: TreeAccess, P>(tree: &T, bounds: T::Bounds, tes
 where
     P: PairTest<T::Bounds> + Copy,
 {
+    any_within_with_stack(tree, bounds, test, &mut Vec::new())
+}
+
+fn any_within_with_stack<T: TreeAccess, P>(
+    tree: &T,
+    bounds: T::Bounds,
+    test: P,
+    stack: &mut Vec<(usize, usize)>,
+) -> bool
+where
+    P: PairTest<T::Bounds> + Copy,
+{
     let n = tree.tree_num_items();
     if n == 0 {
         return false;
     }
 
-    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(64);
+    stack.clear();
+    stack.reserve(64);
     stack.push((tree.tree_num_nodes() - 1, tree.tree_level_count() - 1));
     while let Some((pos, level)) = stack.pop() {
         if level == 0 {
@@ -1366,8 +1379,9 @@ where
     P: PairTest<T::Bounds> + Copy,
     F: FnMut(usize) -> ControlFlow<R>,
 {
+    let mut stack = Vec::new();
     for pos in 0..a.tree_num_items() {
-        if !any_within_core(b, a.tree_bounds(pos), test) {
+        if !any_within_with_stack(b, a.tree_bounds(pos), test, &mut stack) {
             visitor(a.tree_index(pos))?;
         }
     }

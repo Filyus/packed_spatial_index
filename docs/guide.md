@@ -957,7 +957,8 @@ views, and the SIMD indexes and views):
   within `max_distance` is emitted as a range without per-item tests.
 - `anti_join_within` / `anti_join_within_each` — items of `self` with *no*
   partner within `max_distance`: the noise side of the graph, one pruned search per
-  item. An index queried against itself pairs with itself at distance zero, so
+  item, reusing the traversal stack for the duration of the query. An index
+  queried against itself pairs with itself at distance zero, so
   isolation within one index is a components question, not an anti-join.
 - `pairs_within_components` — one label per item: the smallest item id in
   its component of the `max_distance`-proximity graph, an isolated item being its

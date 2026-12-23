@@ -4,6 +4,10 @@ All notable changes to this crate are documented here.
 
 ## [Unreleased]
 
+### Performance
+
+- Anti-join distance queries reuse the traversal stack across input items.
+
 ### Persistence
 
 - Streaming payload prefix queries report an overflow if a payload length or

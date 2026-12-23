@@ -275,6 +275,43 @@ fn anti_join_within_matches_naive() {
 }
 
 #[test]
+fn anti_join_within_each_reuses_stack_across_hits_and_misses() {
+    let boxes: Vec<_> = (0..64)
+        .map(|i| {
+            let x = f64::from(i * 4);
+            Box2D::new(x, 0., x + 1., 1.)
+        })
+        .collect();
+    let a = build(&boxes);
+    let empty = build(&[]);
+    let disjoint = build(&[Box2D::new(-100., 0., -99., 1.)]);
+    let mut builder = Index2DBuilder::new(64).node_size(4);
+    // Overlapping internal nodes leave pending entries on a successful descent.
+    for _ in 0..64 {
+        builder.add(boxes[0]);
+    }
+    let b = builder.finish().unwrap();
+    let order = a.anti_join_within(&empty, 0.);
+    assert_eq!(order.len(), 64);
+    assert_eq!(a.anti_join_within(&disjoint, 0.), order);
+    assert!(empty.anti_join_within(&b, 0.).is_empty());
+
+    let expected: Vec<_> = order.into_iter().filter(|&id| id != 0).collect();
+    let mut seen = Vec::new();
+    let result = a.anti_join_within_each(&b, 0., |id| {
+        seen.push(id);
+        if seen.len() == 3 {
+            ControlFlow::Break(id)
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    assert_eq!(seen, expected[..3]);
+    assert_eq!(result, ControlFlow::Break(expected[2]));
+    assert_eq!(a.anti_join_within(&b, 0.), expected);
+}
+
+#[test]
 fn view_within_family_matches_owned() {
     let mut rng = StdRng::seed_from_u64(999);
     let boxes_a = random_boxes(&mut rng, 250, 100.0, 6.0);

@@ -15,7 +15,7 @@ pub enum StreamError {
     /// A caller-supplied leaf rank is outside the index.
     InvalidRank,
     /// The query exceeded a configured [`StreamLimits`](super::StreamLimits)
-    /// budget and was aborted.
+    /// budget or could not prepare a range buffer of the requested size.
     LimitExceeded,
 }
 

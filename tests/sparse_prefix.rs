@@ -206,3 +206,65 @@ fn sparse_prefix_length_async() {
         }
     });
 }
+
+// The single leaf is cached at open. The query reads two 8-byte offsets
+// and an 8-byte prefix.
+const SMALL_PREFIX_READ_BYTES: u64 = 24;
+const SMALL_PREFIX_CASES: [(u64, bool); 4] = [
+    (0, false),
+    (SMALL_PREFIX_READ_BYTES - 1, false),
+    (SMALL_PREFIX_READ_BYTES, false),
+    (SMALL_PREFIX_READ_BYTES, true),
+];
+
+#[test]
+fn small_prefix_sync_read_budget_and_short_read() {
+    for (limit, short_body) in SMALL_PREFIX_CASES {
+        let mut limits = limits();
+        limits.max_read_bytes = Some(limit);
+        let index = StreamIndex2D::open_with_limits(sparse(0, short_body), limits).unwrap();
+        let mut seen = None;
+        let result = index.search_payload_prefixes_each(QUERY, 8, |p| {
+            seen = Some((p.payload_len, p.prefix.len()));
+        });
+        check_small_prefix_budget(limit, short_body, result, seen);
+    }
+}
+
+#[cfg(feature = "async")]
+#[test]
+fn small_prefix_async_read_budget_and_short_read() {
+    pollster::block_on(async {
+        for (limit, short_body) in SMALL_PREFIX_CASES {
+            let mut limits = limits();
+            limits.max_read_bytes = Some(limit);
+            let index = StreamIndex2D::open_with_limits_async(sparse(0, short_body), limits)
+                .await
+                .unwrap();
+            let mut seen = None;
+            let result = index
+                .visit_payload_prefixes_async(QUERY, 8, |p| {
+                    seen = Some((p.payload_len, p.prefix.len()));
+                })
+                .await;
+            check_small_prefix_budget(limit, short_body, result, seen);
+        }
+    });
+}
+
+fn check_small_prefix_budget(
+    limit: u64,
+    short_body: bool,
+    result: Result<(), StreamError>,
+    seen: Option<(usize, usize)>,
+) {
+    if limit < SMALL_PREFIX_READ_BYTES {
+        assert!(
+            matches!(result, Err(StreamError::LimitExceeded)),
+            "limit {limit}: {result:?}"
+        );
+        assert_eq!(seen, None);
+    } else {
+        check(0, short_body, result, seen);
+    }
+}

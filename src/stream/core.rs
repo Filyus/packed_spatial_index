@@ -670,48 +670,71 @@ impl<R: RangeReader> StreamCore<R> {
         self.dir_boxes.get(start..start + self.record)
     }
 
-    /// Read `buf.len()` bytes at `offset` for a query, charging `budget`. With
-    /// [`StreamLimits::align_bytes`] set, the read widens to whole blocks
-    /// (clamped to the data end) and the part the query's previous aligned
-    /// fetch already holds is served from it, so runs sharing a block cost one
-    /// read. An empty read is a no-op.
+    /// Read `len` bytes into the reusable buffer, charging the query budget
+    /// before preparing any read buffers. Aligned reads charge only physical
+    /// bytes fetched beyond the previous aligned block.
     fn read_charged(
         &self,
         offset: u64,
-        buf: &mut [u8],
+        len: usize,
+        buf: &mut Vec<u8>,
         budget: &mut Budget,
     ) -> Result<(), StreamError> {
-        if buf.is_empty() {
+        if len == 0 {
+            buf.clear();
             return Ok(());
         }
+        if len > isize::MAX as usize {
+            return Err(StreamError::LimitExceeded);
+        }
+        let end = offset
+            .checked_add(len as u64)
+            .ok_or(StreamError::LimitExceeded)?;
         let Some(block) = self.align_block() else {
-            budget.charge_read(buf.len())?;
+            budget.charge_read(len)?;
+            prepare_read_buffer(buf, len)?;
             self.reader.read_exact_at(offset, buf)?;
             return Ok(());
         };
-        let end = offset + buf.len() as u64;
+
         let (mut lo, hi) = align_span(offset, end, block, self.data_end);
-        // Serve the head of the read from the previous aligned fetch.
-        let mut done = 0usize;
+        let mut done = 0;
         if let Some((start, bytes)) = &budget.last_block {
             let span_end = start + bytes.len() as u64;
             if *start <= offset && offset < span_end {
                 done = (span_end.min(end) - offset) as usize;
-                let within = (offset - start) as usize;
-                buf[..done].copy_from_slice(&bytes[within..within + done]);
                 lo = span_end;
             }
         }
-        if done == buf.len() {
-            return Ok(());
+        let fetch_len = if done < len {
+            usize::try_from(hi - lo)
+                .ok()
+                .filter(|&n| n <= isize::MAX as usize)
+                .ok_or(StreamError::LimitExceeded)?
+        } else {
+            0
+        };
+        if fetch_len != 0 {
+            budget.charge_read(fetch_len)?;
         }
-        let mut fetched = vec![0u8; (hi - lo) as usize];
-        budget.charge_read(fetched.len())?;
-        self.reader.read_exact_at(lo, &mut fetched)?;
-        let within = (offset + done as u64 - lo) as usize;
-        let rest = buf.len() - done;
-        buf[done..].copy_from_slice(&fetched[within..within + rest]);
-        budget.last_block = Some((lo, fetched));
+
+        prepare_read_buffer(buf, len)?;
+        if done != 0 {
+            let (start, bytes) = budget.last_block.as_ref().unwrap();
+            let within = (offset - start) as usize;
+            buf[..done].copy_from_slice(&bytes[within..within + done]);
+        }
+        if fetch_len != 0 {
+            let mut fetched = Vec::new();
+            fetched
+                .try_reserve_exact(fetch_len)
+                .map_err(|_| StreamError::LimitExceeded)?;
+            fetched.resize(fetch_len, 0);
+            self.reader.read_exact_at(lo, &mut fetched)?;
+            let within = (offset + done as u64 - lo) as usize;
+            buf[done..].copy_from_slice(&fetched[within..within + len - done]);
+            budget.last_block = Some((lo, fetched));
+        }
         Ok(())
     }
 
@@ -724,9 +747,7 @@ impl<R: RangeReader> StreamCore<R> {
         budget: &mut Budget,
     ) -> Result<(), StreamError> {
         for run in &batch.runs {
-            scratch.clear();
-            scratch.resize(run.len, 0);
-            self.read_charged(run.offset, scratch, budget)?;
+            self.read_charged(run.offset, run.len, scratch, budget)?;
             apply_gather_run(batch.out, run, scratch, batch.stride);
         }
         Ok(())
@@ -744,14 +765,8 @@ impl<R: RangeReader> StreamCore<R> {
         let mut scratch = Vec::new();
         while machine.next_wave(&mut reads, budget, &mut emit)? {
             for (run_idx, &(offset, len)) in reads.iter().enumerate() {
-                if len == 0 {
-                    machine.feed_read(run_idx, &[], budget, &mut emit)?;
-                } else {
-                    scratch.clear();
-                    scratch.resize(len, 0);
-                    self.read_charged(offset, &mut scratch, budget)?;
-                    machine.feed_read(run_idx, &scratch, budget, &mut emit)?;
-                }
+                self.read_charged(offset, len, &mut scratch, budget)?;
+                machine.feed_read(run_idx, &scratch, budget, &mut emit)?;
             }
         }
         Ok(())
@@ -948,8 +963,104 @@ pub struct PayloadPrefix<'a> {
     pub payload_len: usize,
 }
 
+fn prepare_read_buffer(buf: &mut Vec<u8>, len: usize) -> Result<(), StreamError> {
+    buf.clear();
+    buf.try_reserve(len)
+        .map_err(|_| StreamError::LimitExceeded)?;
+    buf.resize(len, 0);
+    Ok(())
+}
+
 /// Read index entry `i` (a little-endian `u64`) from gathered index bytes.
 pub(crate) fn read_index(bytes: &[u8], i: usize) -> Result<usize, StreamError> {
     let value = read_u64_le_unchecked(bytes, i * 8);
     usize::try_from(value).map_err(|_| StreamError::Format(LoadError::IntegerOverflow))
+}
+
+#[cfg(test)]
+mod read_buffer_tests {
+    use super::*;
+    use crate::stream::{SliceReader, StreamIndex2D};
+
+    #[test]
+    fn sync_gather_checks_budget_before_preparing_read_buffer() {
+        let bytes = crate::Index2DBuilder::new(0).finish().unwrap().to_bytes();
+        let index = StreamIndex2D::open(SliceReader::new(&bytes)).unwrap();
+        let mut out = Vec::new();
+        let mut scratch = Vec::new();
+        for byte_limit in [0, 16, 32] {
+            let mut budget = Budget::new(StreamLimits {
+                max_read_bytes: Some(byte_limit),
+                ..StreamLimits::default()
+            });
+            let runs = plan_gather(&[0], 0, 32, 1, &[], &mut out, 0);
+            let result = index.core.run_gather(
+                GatherBatch {
+                    runs,
+                    stride: 32,
+                    out: &mut out,
+                },
+                &mut scratch,
+                &mut budget,
+            );
+            if byte_limit < 32 {
+                assert!(matches!(result, Err(StreamError::LimitExceeded)));
+                assert_eq!(scratch.capacity(), 0);
+            } else {
+                result.unwrap();
+                assert_eq!(out, bytes[..32]);
+            }
+        }
+    }
+
+    #[test]
+    fn sync_alignment_charges_only_new_physical_bytes() {
+        let bytes = crate::Index2DBuilder::new(0).finish().unwrap().to_bytes();
+        let limits = StreamLimits {
+            align_bytes: Some(16),
+            max_reads: Some(2),
+            max_read_bytes: Some(32),
+            ..StreamLimits::default()
+        };
+        let index = StreamIndex2D::open_with_limits(SliceReader::new(&bytes), limits).unwrap();
+        let mut scratch = Vec::new();
+        let mut budget = Budget::new(limits);
+        // Reject an aligned fetch wider than the logical slice before sizing scratch.
+        let mut tight = Budget::new(StreamLimits {
+            max_read_bytes: Some(4),
+            ..limits
+        });
+        assert!(matches!(
+            index.core.read_charged(4, 4, &mut scratch, &mut tight),
+            Err(StreamError::LimitExceeded)
+        ));
+        assert_eq!(scratch.capacity(), 0);
+
+        // One cold block, then the end of that block plus one new block.
+        index
+            .core
+            .read_charged(4, 4, &mut scratch, &mut budget)
+            .unwrap();
+        assert_eq!(scratch, bytes[4..8]);
+        index
+            .core
+            .read_charged(12, 8, &mut scratch, &mut budget)
+            .unwrap();
+        assert_eq!(scratch, bytes[12..20]);
+        // The budget is exhausted, but a cache hit and empty read are free.
+        index
+            .core
+            .read_charged(28, 4, &mut scratch, &mut budget)
+            .unwrap();
+        assert_eq!(scratch, bytes[28..32]);
+        index
+            .core
+            .read_charged(32, 0, &mut scratch, &mut budget)
+            .unwrap();
+        assert!(scratch.is_empty());
+        assert!(matches!(
+            index.core.read_charged(32, 1, &mut scratch, &mut budget),
+            Err(StreamError::LimitExceeded)
+        ));
+    }
 }

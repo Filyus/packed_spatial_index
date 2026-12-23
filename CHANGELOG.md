@@ -10,6 +10,9 @@ All notable changes to this crate are documented here.
 
 ### Persistence
 
+- Synchronous streaming queries check read limits before allocating range
+  buffers and return `LimitExceeded` when a read buffer cannot be allocated.
+
 - Streaming payload prefix queries report an overflow if a payload length or
   coalesced read span cannot fit in `usize`, including on 32-bit targets.
 

@@ -349,8 +349,11 @@ query reads 1 KB exact, 64 KB with 16 KiB blocks and 256 KB with 64 KiB blocks,
 for the same 4 reads. Wide windows save some reads (49 to 35 at 64 KiB, fewer
 still async, where a whole batch merges). The blocks are charged against
 `max_read_bytes`. Keep them small: whole-megabyte blocks turn a handful of point
-hits into megabytes read. The open reads are the same for every client and stay
-exact.
+hits into megabytes read. The sync reader checks the budget for each new
+physical read before preparing its buffers. Bytes served from the previous
+aligned fetch are already paid for. These are I/O limits, and query state and
+result storage use additional memory. The open reads are the same for every
+client and stay exact.
 
 `StreamLimits::prefix_coalesce_gap_bytes` is the same knob for the queries that
 read only the first few bytes of each matching payload. It defaults to the

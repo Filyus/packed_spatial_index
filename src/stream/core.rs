@@ -942,6 +942,9 @@ pub struct PayloadPrefix<'a> {
     /// The first `min(prefix_len, payload_len)` payload bytes.
     pub prefix: &'a [u8],
     /// Full payload byte length; the body past `prefix` was not read.
+    ///
+    /// Prefix queries report `StreamError::Format(LoadError::IntegerOverflow)`
+    /// if the length cannot be represented as a `usize`.
     pub payload_len: usize,
 }
 

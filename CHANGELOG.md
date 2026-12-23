@@ -4,6 +4,11 @@ All notable changes to this crate are documented here.
 
 ## [Unreleased]
 
+### Persistence
+
+- Streaming payload prefix queries report an overflow if a payload length or
+  coalesced read span cannot fit in `usize`, including on 32-bit targets.
+
 ## [0.38.0](https://github.com/Filyus/packed_spatial_index/compare/psi-v0.37.2...psi-v0.38.0) - 2026-12-04
 
 ### Search

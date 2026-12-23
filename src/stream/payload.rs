@@ -596,7 +596,8 @@ impl<'a, F: FnMut(PayloadPrefix<'_>)> WaveMachine<F> for PrefixesMachine<'a> {
                     self.prefix_runs.push((j, k, run_start, run_end));
                     reads.push((
                         self.section.blobs_start + run_start,
-                        (run_end - run_start) as usize,
+                        usize::try_from(run_end - run_start)
+                            .map_err(|_| StreamError::Format(LoadError::IntegerOverflow))?,
                     ));
                     j = k + 1;
                 }
@@ -634,7 +635,8 @@ impl<'a, F: FnMut(PayloadPrefix<'_>)> WaveMachine<F> for PrefixesMachine<'a> {
                         run_index: j + offset,
                         leaf_rank: p,
                         blob_start: o0,
-                        payload_len: (o1 - o0) as usize,
+                        payload_len: usize::try_from(o1 - o0)
+                            .map_err(|_| StreamError::Format(LoadError::IntegerOverflow))?,
                     });
                 }
                 Ok(())

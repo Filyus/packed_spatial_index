@@ -363,6 +363,20 @@ impl<R> GeoArtifactIndex2D<R> {
         &self.manifest
     }
 
+    /// Bounding box enclosing all indexed entry AABBs, or `None` when empty.
+    ///
+    /// Read from the cached directory, so this performs no I/O and works with
+    /// both sync and async readers. This describes the indexed boxes rather
+    /// than the exact source geometry: `f32` artifacts round boxes outward, and
+    /// entries split at the antimeridian can make the result span the whole
+    /// longitude range.
+    pub fn extent(&self) -> Option<Box2D> {
+        match &self.index {
+            GeoStreamIndex2D::F64(index) => index.extent(),
+            GeoStreamIndex2D::F32(index) => index.extent(),
+        }
+    }
+
     /// The lowest tree level the cached directory holds entirely; an estimate
     /// (`estimate_entries`, or `estimate_entries_async` over an async reader)
     /// stopping there or above reads nothing. No I/O.
@@ -1746,6 +1760,20 @@ impl<R> GeoArtifactIndex3D<R> {
     /// Return the parsed `geoM` manifest.
     pub fn manifest(&self) -> &GeoArtifactManifest {
         &self.manifest
+    }
+
+    /// Bounding box enclosing all indexed entry AABBs, or `None` when empty.
+    ///
+    /// Read from the cached directory, so this performs no I/O and works with
+    /// both sync and async readers. This describes the indexed boxes rather
+    /// than the exact source geometry: `f32` artifacts round boxes outward, and
+    /// entries split at the antimeridian can make the result span the whole
+    /// longitude range.
+    pub fn extent(&self) -> Option<Box3D> {
+        match &self.index {
+            GeoStreamIndex3D::F64(index) => index.extent(),
+            GeoStreamIndex3D::F32(index) => index.extent(),
+        }
     }
 
     /// The lowest tree level the cached directory holds entirely; an estimate

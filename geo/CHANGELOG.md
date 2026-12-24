@@ -4,6 +4,12 @@ All notable changes to `packed_spatial_index_geo` are documented here.
 
 ## [Unreleased]
 
+### API
+
+- Added `extent()` to `GeoArtifactIndex2D` and `GeoArtifactIndex3D`. It returns
+  the bounding box enclosing the indexed entries from the cached directory, or `None` for
+  an empty index, and performs no I/O.
+
 ## [0.34.3](https://github.com/Filyus/packed_spatial_index/compare/psi-geo-v0.34.2...psi-geo-v0.34.3) - 2026-12-04
 
 ### API

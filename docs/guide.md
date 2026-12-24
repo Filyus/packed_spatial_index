@@ -167,13 +167,13 @@ like their other queries (`count(query) -> Result<usize, _>`).
 "Region shapes" is the 2D triangle and convex-polygon and the 3D frustum query.
 On `Index2D` / `Index3D` and their views they ride the ordinary `search` / `any`
 / `first` / `count` / `visit`, which take borrowed region geometry as well as a
-box. Everywhere else they are a parallel family — `search_region` /
+box. On SIMD and `f32` frontends they are a parallel family — `search_region` /
 `search_region_into` / `search_region_each` / `search_region_each_covered` /
 `search_region_any` / `search_region_first` / `count_region` — so that the `Box`
-entry points keep their specialized kernels:
-that is how the SIMD and `f32` frontends carry them, and how the streaming
-readers already did (plus `search_payloads_region`, and the matching `*_async`
-methods under the `async` feature). `search_region_each_covered` is also
+entry points keep their specialized kernels. Streaming readers offer a
+[smaller set of region methods](persistence.md#streaming-query-methods),
+including payload queries and visitors with early exit.
+`search_region_each_covered` is also
 exposed on `Index2D` / `Index3D` and their views, passing `(index, covered)` so
 visitors classifying items can skip per-item containment tests whenever an
 ancestor node already passed `contains_box`. On the `f32` frontends the shape is tested

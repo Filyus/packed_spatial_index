@@ -272,18 +272,55 @@ flags: "Popular CDNs, like Cloudfront, support Range Requests, but don't cache
 the requisite preflight OPTIONS requests by default." Other CDNs vary; check
 whether yours caches `OPTIONS` before relying on `Max-Age` alone.
 
-**What streams today:** 2D and 3D range search (`search` / `search_into` /
-`visit` / `count`), optionally returning a stored blob per hit
-(`search_payloads`, when the file was written with `to_bytes_with_payloads`),
-sync or async. Streaming readers also support region queries (`search_region` /
-`search_region_each` / `count_region` / `search_payloads_region` and their async
-counterparts) such as 2D convex polygons and 3D frustums. `count` and
-`count_region` answer how many items match without materializing one, at the
-same read cost as the search they replace — the shape a "how many are in this
-box" caller wants over a remote file. All of these use optional per-query cost limits
-(`open_with_limits` + `StreamLimits` —
-bound reads, bytes, and items so a broad query cannot run unbounded). For a
-remote-tuned layout, `to_bytes_interleaved` stores each node's box and child
+### Streaming query methods
+
+For box queries use `search` / `search_async` or `count` / `count_async`.
+For stored blobs use `search_payloads` / `search_payloads_async`.
+The synchronous reader also offers `search_into` and `visit`. For region
+queries such as convex polygons and frustums, use the following pairs.
+
+| Result | Sync (`stream`) | Async (`async`) |
+| --- | --- | --- |
+| All matching ids | `search_region` | `search_region_async` |
+| Count without collecting ids | `count_region` | `count_region_async` |
+| Visit ids | `search_region_each` | `visit_region_async` |
+| Visit ids with early exit | `try_search_region_each` | `try_visit_region_async` |
+| Collect payloads | `search_payloads_region` | `search_payloads_region_async` |
+| Visit payloads | `search_payloads_region_each` | `visit_payloads_region_async` |
+| Visit prefixes | `search_payload_prefixes_region_each` | `visit_payload_prefixes_region_async` |
+| Fetch selected bodies by leaf rank | `payloads_at_ranks_each` | `visit_payloads_at_ranks_async` |
+
+To test for any hit, break on the first id. The async method takes the same
+synchronous callback. Await the traversal itself.
+
+```rust
+# #[cfg(feature = "async")]
+# mod example {
+use packed_spatial_index::{AsyncRangeReader, Box2D, RangeReader, StreamError, StreamIndex2D};
+use std::ops::ControlFlow::Break;
+
+fn any<R: RangeReader>(index: &StreamIndex2D<R>, q: &Box2D) -> Result<bool, StreamError> {
+    Ok(index.try_search_region_each(q, Break)?.is_break())
+}
+
+async fn any_async<R: AsyncRangeReader>(
+    index: &StreamIndex2D<R>, q: &Box2D,
+) -> Result<bool, StreamError> {
+    Ok(index.try_visit_region_async(q, Break).await?.is_break())
+}
+# }
+```
+
+For a box passed by value, use `try_visit` / `try_visit_async`. A break stops
+callbacks and further `max_items` charges. The coalesced traversal still
+counts against `max_reads` and `max_read_bytes`.
+
+For two-stage payload reads, keep each selected prefix's `leaf_rank` and
+use it with the same artifact. Ranks differ from item ids. The second call
+visits distinct ranks in ascending order. Each call has its own budget
+under `StreamLimits` (`open_with_limits` / `open_with_limits_async`).
+
+For a remote-tuned layout, `to_bytes_interleaved` stores each node's box and child
 pointer together, so a level costs one fetch instead of two *dependent* ones: in
 the default layout the survivors' indices cannot be requested until the box tests
 have picked them. Reads within one fetch go out concurrently, so this halves the

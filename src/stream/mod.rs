@@ -135,6 +135,19 @@ impl<R> StreamIndex2D<R> {
     pub fn has_payload(&self) -> bool {
         self.core.has_payload()
     }
+
+    /// Total extent of all indexed items, or [`None`] for an empty index.
+    ///
+    /// Read from the cached root box, so this costs no I/O.
+    pub fn extent(&self) -> Option<Box2D> {
+        if self.core.num_items == 0 {
+            return None;
+        }
+        // The root is the final node and always sits in the cached directory.
+        let root = self.core.num_nodes - 1;
+        let bytes = self.core.cached_box_bytes(root)?;
+        Some(parse_box2d(bytes))
+    }
 }
 
 impl<R: RangeReader> StreamIndex2D<R> {
@@ -155,19 +168,6 @@ impl<R: RangeReader> StreamIndex2D<R> {
         Ok(Self {
             core: StreamCore::open(reader, 2, 8, limits)?,
         })
-    }
-
-    /// Total extent of all indexed items, or [`None`] for an empty index.
-    ///
-    /// Read from the cached root box, so this costs no I/O.
-    pub fn extent(&self) -> Option<Box2D> {
-        if self.core.num_items == 0 {
-            return None;
-        }
-        // The root is the final node and always sits in the cached directory.
-        let root = self.core.num_nodes - 1;
-        let bytes = self.core.cached_box_bytes(root)?;
-        Some(parse_box2d(bytes))
     }
 
     /// Stream the indices of every item whose box intersects `query`, passing
@@ -509,6 +509,17 @@ impl<R> StreamIndex3D<R> {
     pub fn has_payload(&self) -> bool {
         self.core.has_payload()
     }
+
+    /// Total extent of all indexed items, or [`None`] for an empty index.
+    /// Read from the cached root box, so this costs no I/O.
+    pub fn extent(&self) -> Option<Box3D> {
+        if self.core.num_items == 0 {
+            return None;
+        }
+        let root = self.core.num_nodes - 1;
+        let bytes = self.core.cached_box_bytes(root)?;
+        Some(parse_box3d(bytes))
+    }
 }
 
 impl<R: RangeReader> StreamIndex3D<R> {
@@ -523,17 +534,6 @@ impl<R: RangeReader> StreamIndex3D<R> {
         Ok(Self {
             core: StreamCore::open(reader, 3, 8, limits)?,
         })
-    }
-
-    /// Total extent of all indexed items, or [`None`] for an empty index.
-    /// Read from the cached root box, so this costs no I/O.
-    pub fn extent(&self) -> Option<Box3D> {
-        if self.core.num_items == 0 {
-            return None;
-        }
-        let root = self.core.num_nodes - 1;
-        let bytes = self.core.cached_box_bytes(root)?;
-        Some(parse_box3d(bytes))
     }
 
     /// Stream the indices of every item whose box intersects `query`, passing
@@ -842,6 +842,16 @@ impl<R> StreamIndex2DF32<R> {
     pub fn has_payload(&self) -> bool {
         self.core.has_payload()
     }
+
+    /// Total extent of all indexed items (widened f32 root box), or `None` when
+    /// empty. Costs no I/O.
+    pub fn extent(&self) -> Option<Box2D> {
+        if self.core.num_items == 0 {
+            return None;
+        }
+        let root = self.core.num_nodes - 1;
+        Some(parse_box2d_f32(self.core.cached_box_bytes(root)?))
+    }
 }
 
 impl<R: RangeReader> StreamIndex2DF32<R> {
@@ -856,16 +866,6 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
         Ok(Self {
             core: StreamCore::open(reader, 2, 4, limits)?,
         })
-    }
-
-    /// Total extent of all indexed items (widened f32 root box), or `None` when
-    /// empty. Costs no I/O.
-    pub fn extent(&self) -> Option<Box2D> {
-        if self.core.num_items == 0 {
-            return None;
-        }
-        let root = self.core.num_nodes - 1;
-        Some(parse_box2d_f32(self.core.cached_box_bytes(root)?))
     }
 
     /// Stream the indices of every item whose (rounded) box intersects `query`.
@@ -1137,6 +1137,15 @@ impl<R> StreamIndex3DF32<R> {
     pub fn has_payload(&self) -> bool {
         self.core.has_payload()
     }
+
+    /// Total extent (widened f32 root box), or `None` when empty. Costs no I/O.
+    pub fn extent(&self) -> Option<Box3D> {
+        if self.core.num_items == 0 {
+            return None;
+        }
+        let root = self.core.num_nodes - 1;
+        Some(parse_box3d_f32(self.core.cached_box_bytes(root)?))
+    }
 }
 
 impl<R: RangeReader> StreamIndex3DF32<R> {
@@ -1150,15 +1159,6 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
         Ok(Self {
             core: StreamCore::open(reader, 3, 4, limits)?,
         })
-    }
-
-    /// Total extent (widened f32 root box), or `None` when empty. Costs no I/O.
-    pub fn extent(&self) -> Option<Box3D> {
-        if self.core.num_items == 0 {
-            return None;
-        }
-        let root = self.core.num_nodes - 1;
-        Some(parse_box3d_f32(self.core.cached_box_bytes(root)?))
     }
 
     /// Stream the indices of every item whose (rounded) box intersects `query`.

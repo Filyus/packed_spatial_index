@@ -4,6 +4,10 @@ All notable changes to this crate are documented here.
 
 ## [Unreleased]
 
+### Streaming
+
+- `extent()` is now available on all streaming index types with any reader,
+  including async-only readers. It still performs no I/O.
 ### Search
 
 - Raycasts preserve nonzero directions whose reciprocals overflow, including

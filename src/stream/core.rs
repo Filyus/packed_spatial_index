@@ -113,6 +113,17 @@ impl<R> StreamCore<R> {
         self.coalesce_gap().min(requested)
     }
 
+    /// Cached box record bytes for node `position`, if the directory covers it.
+    /// The box is the first `record` bytes of the node's `box_stride`-byte slot
+    /// (interleaved nodes carry their index in the trailing 8 bytes).
+    pub(crate) fn cached_box_bytes(&self, position: usize) -> Option<&[u8]> {
+        if position < self.dir_node_start || position >= self.num_nodes {
+            return None;
+        }
+        let start = (position - self.dir_node_start) * self.box_stride;
+        self.dir_boxes.get(start..start + self.record)
+    }
+
     /// Split off the reader, keeping the reusable directory. No I/O.
     pub(crate) fn into_parts(self) -> (StreamCoreParts, R) {
         let parts = StreamCoreParts {
@@ -657,17 +668,6 @@ impl<R: RangeReader> StreamCore<R> {
                 OpenStep::Ready(layout) => return Ok(Self::from_layout(*layout, reader, limits)),
             }
         }
-    }
-
-    /// Cached box record bytes for node `position`, if the directory covers it.
-    /// The box is the first `record` bytes of the node's `box_stride`-byte slot
-    /// (interleaved nodes carry their index in the trailing 8 bytes).
-    pub(crate) fn cached_box_bytes(&self, position: usize) -> Option<&[u8]> {
-        if position < self.dir_node_start || position >= self.num_nodes {
-            return None;
-        }
-        let start = (position - self.dir_node_start) * self.box_stride;
-        self.dir_boxes.get(start..start + self.record)
     }
 
     /// Read `len` bytes into the reusable buffer, charging the query budget

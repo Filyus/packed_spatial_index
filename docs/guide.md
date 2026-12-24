@@ -904,6 +904,44 @@ it and only aarch64 keeps the expected-hit switch. The
 callback forms keep the branching descent unconditionally, because they can stop
 early and a mask does its work before the first hit is reported.
 
+### Filter a point cloud by neighbor count
+
+Keep points with at least a given number of other samples within a radius.
+Use the insertion index to exclude the sample itself. Two measurements at
+the same position still count as neighbors. The visitor stops at the threshold
+without collecting a list for each point.
+
+```rust
+use packed_spatial_index::{Box3D, Index3DBuilder, Point3D};
+use std::ops::ControlFlow::{Break, Continue};
+
+let points = [0.0, 0.0, 1.0, 4.0].map(|x| Point3D::new(x, 0.0, 0.0));
+let mut builder = Index3DBuilder::new(points.len());
+for p in points {
+    builder.add(Box3D::from_point(p));
+}
+let cloud = builder.finish()?;
+let keep = |i: usize, radius: f64, minimum: usize| {
+    let mut count = 0;
+    minimum == 0 || cloud.search_within_each(Box3D::from_point(points[i]), radius, |j| {
+        if j != i {
+            count += 1;
+        }
+        if count >= minimum { Break(()) } else { Continue(()) }
+    }).is_break()
+};
+
+let ids: Vec<_> = (0..points.len()).filter(|&i| keep(i, 1.0, 2)).collect();
+assert_eq!(ids, [0, 1, 2]);
+assert!(keep(0, 0.0, 1)); // The other point at x = 0 counts.
+assert!(keep(3, 0.0, 0));
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+This example uses `f64` point boxes and includes the radius boundary. With
+outward-rounded `f32` storage, check the original coordinates before counting
+each candidate.
+
 ## Join by distance (ε-join)
 
 Naming: every method that takes a distance bound ends in `_within`

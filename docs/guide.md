@@ -34,7 +34,7 @@ the method for each need; the notes after it explain the reasoning.
 | The single closest pair, with no distance to guess | `closest_pair()` within one index, `closest_pair_to(&other)` between two | `join_within` with a guessed `max_distance`, widened until it is non-empty |
 | The *k* closest pairs, nearest first — near-duplicates, matching two datasets | `closest_pairs(k)` / `closest_pairs_to(&other, k)` plus `closest_pairs_within` / `closest_pairs_to_within` to cap the distance too | `join_within` with a guessed `max_distance` and then sorting the pairs |
 | All pairs within a distance — "within 500 m", not "intersecting" | `join_within` / `join_within_each` (`pairs_within` within one index, `anti_join_within` for the unpaired items, `pairs_within_components` for groups) | joining indexes of `max_distance`-inflated boxes and filtering |
-| What a moving box sweeps over a straight-line step | plain `search` — the swept volume of an axis-aligned box along a straight line is a bigger axis-aligned box (hull of the start and end boxes) | a special "swept" query; there isn't one, and none is needed |
+| Candidates along a moving box's path | `search` the enclosing box of both endpoints, then [test the motion](#moving-a-box) | assuming every candidate touches the moving box |
 | Everything on one side of a line or plane (a cross-section cut) | `search(&HalfSpace2D::new(..))` / `search(&HalfSpace3D::new(..))` — the region is unbounded, so there is no bounding box to pre-filter with | `search` on a hand-clipped box plus a filter |
 | What a thick ray touches (picking tolerance in world units) | `search(&Capsule2D::new(a, b, r))` / `search(&Capsule3D::new(a, b, r))` | `search` on the segment's bbox grown by `r` plus a per-hit distance filter |
 | What a sensor cone / spotlight sees | `search(&Cone3D::try_new(..)?)` | `search` on the cone's bounding box plus a per-hit cone test |
@@ -1316,32 +1316,72 @@ are not equal in area, only in count, which is what balances the work.
 All three hold for one built index. A rebuild may sort differently, so the
 order is a resource of the file, not of the data.
 
+## Moving a box
+
+For a straight translation without rotation, the AABB enclosing the start and
+end boxes covers the whole sweep. On a diagonal it also covers corners the
+box never visits. To check each static obstacle, expand it by the moving
+box's half-extents on each axis and trace the center segment against it.
+The direction is the full displacement, so the segment ends at parameter 1.
+
+Here a square of half-width 0.25 moves from (0, 0) to (2, 2). It reaches
+(1, 1) but misses (0, 2).
+
+```rust
+use packed_spatial_index::{Box2D, Index2DBuilder, Point2D, Ray2D};
+
+let mut builder = Index2DBuilder::new(2);
+let obstacles = [Box2D::new(0.0, 2.0, 0.0, 2.0), Box2D::new(1.0, 1.0, 1.0, 1.0)];
+for b in obstacles {
+    builder.add(b);
+}
+let index = builder.finish()?;
+let hull = Box2D::new(-0.25, -0.25, 2.25, 2.25);
+let path = Ray2D::new(Point2D::new(0.0, 0.0), 2.0, 2.0, 1.0);
+let mut hits = index.search(hull);
+assert_eq!(hits.len(), 2);
+hits.retain(|&id| {
+    let b = obstacles[id];
+    path.intersects_box(Box2D::new(
+        b.min_x - 0.25, b.min_y - 0.25, b.max_x + 0.25, b.max_y + 0.25,
+    ))
+});
+assert_eq!(hits, [1]);
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+The same construction works in 3D. The slab test includes touching and is
+conservative near floating-point boundaries.
+
 ## Time as an axis
 
-Nothing in the index knows what its axes mean, so a 3D index over `(x, y, t)`
-turns the existing 3D queries into spatiotemporal ones with no new code. Each
-item is a box in space and an interval in time; a moving object is the box
-that sweeps from where it was to where it went during its interval.
+Store a fixed 2D obstacle active for a time interval as a box in `(x, y, t)`.
+A `Box3D` window then asks which obstacles overlap the area during that
+interval. For moving obstacles, a box enclosing the whole motion only gives
+candidates. Check that the objects occupy the same place **at the same time**.
 
-- **A window is "in this area during this interval".** `search` with a
-  `Box3D` whose z-range is the time range.
-- **A ray is a constant-velocity trajectory.** `Ray3D` from `(x0, y0, t0)`
-  along `(vx, vy, 1)` is a point moving at `(vx, vy)` starting at `t0`, and
-  `raycast_closest` answers "what does it hit first, and when": the ray
-  parameter *is* the event time, because the direction's t-component is 1 and
-  `t` is measured in units of the direction length (see `Ray3D::new`). All hits
-  in `raycast` are every encounter along the way, and their `t` values are
-  when.
-- **A frustum is a light cone.** Six planes around "where it can get to from
-  here at bounded speed" select everything reachable, and `search_ordered`
-  with the time axis as the key returns it soonest-first.
+For a point moving at constant velocity, start a `Ray3D` at `(x0, y0, t0)`
+with direction `(vx, vy, 1)`. The ray parameter is elapsed time. Add `t0` to
+get the absolute time. Here the point reaches the obstacle two seconds
+after starting at time 10. Allow for conservative rounding of box entry.
 
-The one thing to decide is the scale of the time axis relative to space. The
-kNN distance and the frustum tests mix the axes numerically, so a second and
-a metre should be made comparable by scaling `t` before it goes into the box
-(a top speed is a natural unit: divide time by it, and a box of side one in
-every axis is "one metre or the time to cover it"). Range and ray queries do
-not care about the scale.
+```rust
+use packed_spatial_index::{Box3D, Index3DBuilder, Point3D, Ray3D};
+
+let mut builder = Index3DBuilder::new(1);
+builder.add(Box3D::new(2.0, -1.0, 10.0, 3.0, 1.0, 15.0));
+let index = builder.finish()?;
+let t0 = 10.0;
+let path = Ray3D::new(Point3D::new(0.0, 0.0, t0), 1.0, 0.0, 1.0, 5.0);
+let (_, elapsed) = index.raycast_closest(path).unwrap();
+assert!((t0 + elapsed - 12.0).abs() < 1e-12);
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+For distance queries, convert time to length by **multiplying** elapsed
+time by a reference speed. If the stored third coordinate is `speed * t`,
+use `speed * t0` for the ray origin's third coordinate and `speed` for its
+third direction component to keep the parameter in seconds.
 
 ## Is the index going to perform on this data?
 

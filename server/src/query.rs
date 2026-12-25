@@ -167,39 +167,6 @@ pub struct SearchBody {
     pub count: Option<String>,
 }
 
-impl From<SearchBody> for SearchParams {
-    fn from(body: SearchBody) -> Self {
-        fn numbers(values: &[f64]) -> String {
-            values
-                .iter()
-                .map(|value| value.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        }
-
-        Self {
-            bbox: body.bbox.as_deref().map(numbers),
-            frustum: body
-                .frustum
-                .map(|planes| numbers(&planes.into_iter().flatten().collect::<Vec<_>>())),
-            radius: body.radius.map(|radius| numbers(&radius)),
-            // Straight back to JSON: the parameter parser is the only place
-            // that reads a polygon, so the body cannot drift from it.
-            polygon: body
-                .polygon
-                .map(|rings| serde_json::to_string(&rings).expect("rings serialize")),
-            limit: body.limit.map(|limit| limit.to_string()),
-            offset: body.offset.map(|offset| offset.to_string()),
-            predicate: body.predicate,
-            nonplanar: body.nonplanar,
-            level: body.level,
-            payload: body.payload,
-            identity: body.identity,
-            count: body.count,
-        }
-    }
-}
-
 /// Spatial predicate applied by a search.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -625,18 +592,53 @@ pub fn search_response(
     params: SearchParams,
 ) -> Result<SearchResponse, ServerError> {
     let options = SearchOptions::from_params(&params)?;
-    let payload = parse_payload_mode(params.payload.as_deref())?;
+    execute_search(
+        collection,
+        options,
+        params.payload.as_deref(),
+        params.level.as_deref(),
+        params.identity.as_deref(),
+        params.count.as_deref(),
+    )
+}
+
+/// Search `POST /search` directly from the typed JSON body, avoiding any
+/// string round-trip for large polygons, bboxes, or frustums.
+pub fn search_body_response(
+    collection: &Collection,
+    body: SearchBody,
+) -> Result<SearchResponse, ServerError> {
+    let options = SearchOptions::from_body(&body)?;
+    execute_search(
+        collection,
+        options,
+        body.payload.as_deref(),
+        body.level.as_deref(),
+        body.identity.as_deref(),
+        body.count.as_deref(),
+    )
+}
+
+fn execute_search(
+    collection: &Collection,
+    options: SearchOptions,
+    raw_payload: Option<&str>,
+    raw_level: Option<&str>,
+    raw_identity: Option<&str>,
+    raw_count: Option<&str>,
+) -> Result<SearchResponse, ServerError> {
+    let payload = parse_payload_mode(raw_payload)?;
     let shape = RecordShape {
         payload,
-        level: resolve_level(collection, parse_level(params.level.as_deref())?)?,
+        level: resolve_level(collection, parse_level(raw_level)?)?,
         identity: resolve_identity(
             stores_feature_ids(collection.manifest()),
             payload,
-            parse_identity_mode(params.identity.as_deref())?,
+            parse_identity_mode(raw_identity)?,
         ),
     };
     let payload_kind = PayloadKind::from(&collection.manifest().payload_plan);
-    let count_mode = parse_count_mode(params.count.as_deref())?;
+    let count_mode = parse_count_mode(raw_count)?;
     let outcome = if count_mode == CountMode::Only {
         count_only_outcome(collection, &options.shape, options.predicate, shape)?
     } else if count_mode == CountMode::Estimate {
@@ -1684,23 +1686,12 @@ struct SearchOptions {
 
 impl SearchOptions {
     fn from_params(params: &SearchParams) -> Result<Self, ServerError> {
-        let given = [
-            ("bbox", params.bbox.as_deref()),
-            ("frustum", params.frustum.as_deref()),
-            ("radius", params.radius.as_deref()),
-            ("polygon", params.polygon.as_deref()),
-        ];
-        let named: Vec<&str> = given
-            .iter()
-            .filter(|(_, value)| value.is_some())
-            .map(|(name, _)| *name)
-            .collect();
-        if named.len() > 1 {
-            return Err(ServerError::InvalidQuery(format!(
-                "a search takes one query shape; got {}",
-                named.join(" and ")
-            )));
-        }
+        ensure_single_shape([
+            ("bbox", params.bbox.is_some()),
+            ("frustum", params.frustum.is_some()),
+            ("radius", params.radius.is_some()),
+            ("polygon", params.polygon.is_some()),
+        ])?;
         let shape = match (
             params.frustum.as_deref(),
             params.radius.as_deref(),
@@ -1715,6 +1706,43 @@ impl SearchOptions {
         let (limit, offset) = limit_offset(params.limit.as_deref(), params.offset.as_deref())?;
         let predicate = parse_predicate(params.predicate.as_deref())?;
         let nonplanar = parse_nonplanar(params.nonplanar.as_deref())?;
+        Ok(Self {
+            shape,
+            limit,
+            offset,
+            predicate,
+            nonplanar,
+        })
+    }
+
+    fn from_body(body: &SearchBody) -> Result<Self, ServerError> {
+        ensure_single_shape([
+            ("bbox", body.bbox.is_some()),
+            ("frustum", body.frustum.is_some()),
+            ("radius", body.radius.is_some()),
+            ("polygon", body.polygon.is_some()),
+        ])?;
+        let shape = match (
+            body.frustum,
+            body.radius,
+            body.polygon.clone(),
+            body.bbox.clone(),
+        ) {
+            (Some(planes), _, _, _) => QueryShape::Frustum(validate_frustum_planes(planes)?),
+            (_, Some([lon, lat, metres]), _, _) => validate_radius(lon, lat, metres)?,
+            (_, _, Some(rings), _) => QueryShape::Polygon(validate_polygon_rings(rings)?),
+            (_, _, _, Some(values)) => QueryShape::Bbox(validate_bbox(values)?),
+            (None, None, None, None) => {
+                return Err(ServerError::InvalidBbox("bbox is required".to_string()));
+            }
+        };
+        let limit = match body.limit {
+            Some(limit) => validate_limit(limit)?,
+            None => DEFAULT_LIMIT,
+        };
+        let offset = body.offset.unwrap_or(0);
+        let predicate = parse_predicate(body.predicate.as_deref())?;
+        let nonplanar = parse_nonplanar(body.nonplanar.as_deref())?;
         Ok(Self {
             shape,
             limit,
@@ -2374,6 +2402,40 @@ fn match_payload_none(payload_mode: PayloadMode) -> Option<MatchPayload> {
 /// the planes need not be normalized, since only the sign is used. Order is
 /// the frustum's own (left, right, bottom, top, near, far), which only matters
 /// to a reader -- the test is against all six.
+fn ensure_single_shape(given: [(&str, bool); 4]) -> Result<(), ServerError> {
+    let named: Vec<&str> = given
+        .into_iter()
+        .filter_map(|(name, present)| present.then_some(name))
+        .collect();
+    if named.len() > 1 {
+        return Err(ServerError::InvalidQuery(format!(
+            "a search takes one query shape; got {}",
+            named.join(" and ")
+        )));
+    }
+    Ok(())
+}
+
+fn validate_frustum_planes(planes: [[f64; 4]; 6]) -> Result<Frustum3D, ServerError> {
+    if let Some(bad) = planes.iter().flatten().find(|v| !v.is_finite()) {
+        return Err(ServerError::InvalidFrustum(format!(
+            "frustum value `{bad}` is not finite"
+        )));
+    }
+    // A plane whose normal is zero tests nothing: `0*x + 0*y + 0*z + d` is a
+    // constant, so the frustum silently becomes a half-open region instead of
+    // failing. Cheaper to refuse than to explain.
+    if let Some(index) = planes
+        .iter()
+        .position(|p| p[0] == 0.0 && p[1] == 0.0 && p[2] == 0.0)
+    {
+        return Err(ServerError::InvalidFrustum(format!(
+            "frustum plane {index} has a zero normal, so it constrains nothing"
+        )));
+    }
+    Ok(Frustum3D::from_planes(planes))
+}
+
 fn parse_frustum(raw: &str) -> Result<Frustum3D, ServerError> {
     let mut values = Vec::with_capacity(24);
     for part in raw.split(',') {
@@ -2398,18 +2460,7 @@ fn parse_frustum(raw: &str) -> Result<Frustum3D, ServerError> {
     for (plane, chunk) in planes.iter_mut().zip(values.as_chunks::<4>().0) {
         plane.copy_from_slice(chunk);
     }
-    // A plane whose normal is zero tests nothing: `0*x + 0*y + 0*z + d` is a
-    // constant, so the frustum silently becomes a half-open region instead of
-    // failing. Cheaper to refuse than to explain.
-    if let Some(index) = planes
-        .iter()
-        .position(|p| p[0] == 0.0 && p[1] == 0.0 && p[2] == 0.0)
-    {
-        return Err(ServerError::InvalidFrustum(format!(
-            "frustum plane {index} has a zero normal, so it constrains nothing"
-        )));
-    }
-    Ok(Frustum3D::from_planes(planes))
+    validate_frustum_planes(planes)
 }
 
 /// Parse GeoJSON MultiPolygon coordinates: `[[[[x, y], ...], ...], ...]`.
@@ -2423,6 +2474,12 @@ fn parse_polygon(raw: &str) -> Result<MultiPolygon<f64>, ServerError> {
             "polygon must be GeoJSON MultiPolygon coordinates [[[[x, y], ...]]]: {err}"
         ))
     })?;
+    validate_polygon_rings(rings)
+}
+
+fn validate_polygon_rings(
+    rings: Vec<Vec<Vec<[f64; 2]>>>,
+) -> Result<MultiPolygon<f64>, ServerError> {
     if rings.is_empty() {
         return Err(ServerError::InvalidPolygon(
             "polygon must contain at least one polygon".to_string(),
@@ -2512,7 +2569,15 @@ fn parse_radius(raw: &str) -> Result<QueryShape, ServerError> {
             "radius must be lon,lat,metres".to_string(),
         ));
     }
-    let (lon, lat, metres) = (values[0], values[1], values[2]);
+    validate_radius(values[0], values[1], values[2])
+}
+
+fn validate_radius(lon: f64, lat: f64, metres: f64) -> Result<QueryShape, ServerError> {
+    if !lon.is_finite() || !lat.is_finite() || !metres.is_finite() {
+        return Err(ServerError::InvalidRadius(
+            "radius values must be finite numbers".to_string(),
+        ));
+    }
     if !(-180.0..=180.0).contains(&lon) || !(-90.0..=90.0).contains(&lat) {
         return Err(ServerError::InvalidRadius(
             "radius centre must be lon in [-180, 180] and lat in [-90, 90] degrees".to_string(),
@@ -2541,6 +2606,15 @@ fn parse_bbox(raw: Option<&str>) -> Result<Vec<f64>, ServerError> {
         }
         values.push(value);
     }
+    validate_bbox(values)
+}
+
+fn validate_bbox(values: Vec<f64>) -> Result<Vec<f64>, ServerError> {
+    if let Some(bad) = values.iter().find(|v| !v.is_finite()) {
+        return Err(ServerError::InvalidBbox(format!(
+            "bbox value `{bad}` is not finite"
+        )));
+    }
     if !matches!(values.len(), 4 | 6) {
         return Err(ServerError::InvalidBbox(
             "bbox must contain either 4 numbers (2D) or 6 numbers (3D)".to_string(),
@@ -2561,18 +2635,23 @@ fn parse_bbox(raw: Option<&str>) -> Result<Vec<f64>, ServerError> {
     Ok(values)
 }
 
-fn limit_offset(limit: Option<&str>, offset: Option<&str>) -> Result<(usize, usize), ServerError> {
-    let limit = match limit {
-        Some(raw) => raw
-            .parse::<usize>()
-            .map_err(|_| ServerError::InvalidLimit("limit must be an integer".to_string()))?,
-        None => DEFAULT_LIMIT,
-    };
+fn validate_limit(limit: usize) -> Result<usize, ServerError> {
     if limit == 0 || limit > MAX_LIMIT {
         return Err(ServerError::InvalidLimit(format!(
             "limit must be between 1 and {MAX_LIMIT}"
         )));
     }
+    Ok(limit)
+}
+
+fn limit_offset(limit: Option<&str>, offset: Option<&str>) -> Result<(usize, usize), ServerError> {
+    let limit = match limit {
+        Some(raw) => validate_limit(
+            raw.parse::<usize>()
+                .map_err(|_| ServerError::InvalidLimit("limit must be an integer".to_string()))?,
+        )?,
+        None => DEFAULT_LIMIT,
+    };
     let offset = match offset {
         Some(raw) => raw
             .parse::<usize>()

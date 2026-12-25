@@ -15,7 +15,7 @@ use crate::{
         AntiJoinParams, ClosestPairParams, CollectionDetail, CollectionSummary, ComponentsParams,
         JoinParams, NearestParams, PickParams, SearchParams, anti_join_response,
         closest_pair_response, components_response, items_response, join_response,
-        nearest_response, pick_response, search_response,
+        nearest_response, pick_response, search_body_response, search_response,
     },
 };
 
@@ -379,9 +379,8 @@ async fn search_post(
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
-    let params = SearchParams::from(body);
     Ok(Json(
-        query_blocking(move || search_response(&collection, params)).await?,
+        query_blocking(move || search_body_response(&collection, body)).await?,
     ))
 }
 

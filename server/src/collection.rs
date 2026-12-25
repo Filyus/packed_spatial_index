@@ -72,6 +72,7 @@ pub struct Collection {
     artifact_path: PathBuf,
     reader: SharedFileReader,
     directory: GeoArtifactDirectory,
+    extent: Option<Vec<f64>>,
     limits: StreamLimits,
     /// An in-memory owned index for queries the streaming artifact does not
     /// carry (the distance join), loaded once on the first request that needs
@@ -94,6 +95,12 @@ impl Collection {
             FileReader::open(&config.artifact).map_err(|e| ServerError::io(&config.artifact, e))?,
         ));
         let index = open_geo_index(reader.clone())?;
+        let extent = match &index {
+            GeoArtifactIndex::D2(i) => i.extent().map(|b| vec![b.min_x, b.min_y, b.max_x, b.max_y]),
+            GeoArtifactIndex::D3(i) => i
+                .extent()
+                .map(|b| vec![b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z]),
+        };
         let (directory, _reader) = index.into_directory();
         Ok(Self {
             id: config.id,
@@ -102,6 +109,7 @@ impl Collection {
             artifact_path: config.artifact,
             reader,
             directory,
+            extent,
             limits,
             join_index: OnceLock::new(),
         })
@@ -166,6 +174,13 @@ impl Collection {
     /// Number of indexed entries.
     pub fn entry_count(&self) -> usize {
         self.directory.num_entries()
+    }
+
+    /// Cached root bounding box of all indexed entries (`[min_x, min_y, max_x, max_y]`
+    /// for 2D or `[min_x, min_y, min_z, max_x, max_y, max_z]` for 3D), or `None`
+    /// for an empty artifact. Computed at startup with no extra I/O.
+    pub fn extent(&self) -> Option<&[f64]> {
+        self.extent.as_deref()
     }
 
     /// Packed node size in the artifact.

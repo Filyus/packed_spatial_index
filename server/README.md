@@ -256,7 +256,9 @@ back to the source feature.
 
 Collection metadata reports the artifact `payloadKind` plus a `capabilities`
 object listing the accepted `predicates`, `levels`, `payloadModes`, and
-`identityModes`, and whether `/items` is available.
+`identityModes`, and whether `/items` is available. `/collections/{id}` also
+reports the cached `extent` of all indexed entries (4 numbers for 2D, 6 for 3D;
+omitted when empty) without extra I/O.
 
 ## Distance joins
 

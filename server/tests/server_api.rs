@@ -1843,6 +1843,7 @@ async fn health_and_collections_work() {
     assert_eq!(json["id"], "places");
     assert_eq!(json["sourceFormat"], "geojson");
     assert_eq!(json["nodeSize"], 16);
+    assert_eq!(json["extent"], json!([-5.0, 1.0, 25.0, 3.0]));
 }
 
 #[tokio::test]

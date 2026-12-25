@@ -320,6 +320,11 @@ pub struct CollectionDetail {
     pub summary: CollectionSummary,
     /// Packed node size in the artifact.
     pub node_size: usize,
+    /// Cached bounding box of all indexed entries (`[min_x, min_y, max_x, max_y]`
+    /// for 2D, `[min_x, min_y, min_z, max_x, max_y, max_z]` for 3D); omitted
+    /// for empty collections.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<Vec<f64>>,
     /// Source format label from `geoM`.
     pub source_format: String,
     /// Stable source metadata fingerprint.
@@ -495,6 +500,7 @@ impl CollectionDetail {
         Self {
             summary: CollectionSummary::new(collection),
             node_size: collection.node_size(),
+            extent: collection.extent().map(ToOwned::to_owned),
             source_format: manifest.source_format.clone(),
             source_fingerprint: manifest.source_fingerprint.clone(),
             selected_column: manifest.selected_column.clone(),

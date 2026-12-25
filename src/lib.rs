@@ -192,10 +192,10 @@ pub use polygon::ConvexPolygon2D;
 pub use ray::{Ray2D, Ray3D};
 pub use sort2d::SortKey2D;
 pub use sort3d::SortKey3D;
-#[cfg(feature = "async")]
-pub use stream::AsyncRangeReader;
 #[cfg(all(feature = "stream", any(unix, windows)))]
 pub use stream::FileReader;
+#[cfg(feature = "async")]
+pub use stream::{AsyncRangeReader, read_tree_container_async};
 #[cfg(feature = "stream")]
 pub use stream::{
     PayloadPrefix, RangeReader, SliceReader, StreamDirectory, StreamError, StreamIndex2D,

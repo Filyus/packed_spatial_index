@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::geometry::{Box2D, Box3D};
 use crate::persistence::{
     CHUNK_ENTRY_LEN, CHUNK_FLAG_CRITICAL, FORMAT_VERSION, LoadError, SUPERBLOCK_LEN, TAG_AGGR,
     TAG_PFIX, TAG_PYLD, TAG_TREE, plan_container, read_u32_at, read_u64_at,
@@ -7,7 +8,10 @@ use crate::persistence::{
 
 use super::core::{align8_u64, checked_directory_span};
 use super::payload::{PayloadSection, PrefixSection};
-use super::{RangeReader, StreamCore, StreamError, StreamLimits};
+use super::{
+    RangeReader, StreamCore, StreamError, StreamLimits, parse_box2d, parse_box2d_f32, parse_box3d,
+    parse_box3d_f32,
+};
 
 /// The reader-independent half of a [`StreamCore`]: validated header counts,
 /// section offsets, parsed level bounds, and the cached upper-level directory.
@@ -110,6 +114,40 @@ impl StreamDirectory {
         self.parts.payload.is_some()
     }
 
+    /// Cached root bounding box for a 2D directory (`f64` or `f32`), or `None`
+    /// if the index is empty or 3D. Performs no I/O.
+    pub fn extent_2d(&self) -> Option<Box2D> {
+        if self.parts.num_items == 0 {
+            return None;
+        }
+        let root = self.parts.num_nodes - 1;
+        let offset = root.checked_sub(self.parts.dir_node_start)?;
+        let start = offset.checked_mul(self.parts.box_stride)?;
+        let bytes = self.parts.dir_boxes.get(start..start + self.parts.record)?;
+        match self.parts.record {
+            32 => Some(parse_box2d(bytes)),
+            16 => Some(parse_box2d_f32(bytes)),
+            _ => None,
+        }
+    }
+
+    /// Cached root bounding box for a 3D directory (`f64` or `f32`), or `None`
+    /// if the index is empty or 2D. Performs no I/O.
+    pub fn extent_3d(&self) -> Option<Box3D> {
+        if self.parts.num_items == 0 {
+            return None;
+        }
+        let root = self.parts.num_nodes - 1;
+        let offset = root.checked_sub(self.parts.dir_node_start)?;
+        let start = offset.checked_mul(self.parts.box_stride)?;
+        let bytes = self.parts.dir_boxes.get(start..start + self.parts.record)?;
+        match self.parts.record {
+            48 => Some(parse_box3d(bytes)),
+            24 => Some(parse_box3d_f32(bytes)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn reattach<R>(
         &self,
         reader: R,
@@ -123,28 +161,34 @@ impl StreamDirectory {
     }
 }
 
-/// Read only the `TREE` chunk (and optional `AGGR` chunk) from `reader` into a
-/// standalone PSINDEX container buffer, skipping all payload, prefix, and
-/// metadata chunks.
-///
-/// The returned bytes load straight into [`Index2D::from_bytes`](crate::Index2D::from_bytes)
-/// or [`Index3D::from_bytes`](crate::Index3D::from_bytes) without bringing a
-/// large payload section into memory. Unknown critical chunks are rejected.
-pub fn read_tree_container<R: RangeReader>(reader: &R) -> Result<Vec<u8>, StreamError> {
-    let file_len = reader.len();
-    let mut head = [0u8; SUPERBLOCK_LEN];
-    reader.read_exact_at(0, &mut head)?;
+pub(super) struct TreeContainerPlan {
+    pub(super) tree_off: u64,
+    pub(super) tree_len: usize,
+    pub(super) tree_out: usize,
+    pub(super) aggr: Option<(u64, usize, usize, bool)>,
+    pub(super) total_len: usize,
+}
+
+pub(super) fn parse_superblock_dir_span(
+    head: &[u8; SUPERBLOCK_LEN],
+    file_len: Option<u64>,
+) -> Result<(usize, u64), StreamError> {
     if &head[..8] != b"PSINDEX\0" {
         return Err(StreamError::Format(LoadError::BadMagic));
     }
     if u64::from_le_bytes(head[8..16].try_into().unwrap()) != FORMAT_VERSION {
         return Err(StreamError::Format(LoadError::UnsupportedVersion));
     }
-    let chunk_count = read_u32_at(&head, 16)? as usize;
-    let (dir_len, dir_end) = checked_directory_span(chunk_count, file_len)?;
-    let mut dir = vec![0u8; dir_len];
-    reader.read_exact_at(SUPERBLOCK_LEN as u64, &mut dir)?;
+    let chunk_count = read_u32_at(head, 16)? as usize;
+    Ok(checked_directory_span(chunk_count, file_len)?)
+}
 
+pub(super) fn parse_tree_container_plan(
+    dir: &[u8],
+    dir_end: u64,
+    file_len: Option<u64>,
+) -> Result<TreeContainerPlan, StreamError> {
+    let chunk_count = dir.len() / CHUNK_ENTRY_LEN;
     let mut max_end = dir_end;
     let mut tree: Option<(u64, u64)> = None;
     let mut aggr: Option<(u64, u64, bool)> = None;
@@ -152,9 +196,9 @@ pub fn read_tree_container<R: RangeReader>(reader: &R) -> Result<Vec<u8>, Stream
         let base = i * CHUNK_ENTRY_LEN;
         let mut tag = [0u8; 4];
         tag.copy_from_slice(&dir[base..base + 4]);
-        let flags = read_u32_at(&dir, base + 4)?;
-        let offset = read_u64_at(&dir, base + 8)?;
-        let len = read_u64_at(&dir, base + 16)?;
+        let flags = read_u32_at(dir, base + 4)?;
+        let offset = read_u64_at(dir, base + 8)?;
+        let len = read_u64_at(dir, base + 16)?;
         let end = offset.checked_add(len).ok_or(LoadError::IntegerOverflow)?;
         if offset < dir_end || file_len.is_some_and(|fl| end > fl) {
             return Err(StreamError::Format(LoadError::InvalidTree));
@@ -182,15 +226,30 @@ pub fn read_tree_container<R: RangeReader>(reader: &R) -> Result<Vec<u8>, Stream
 
     let (tree_off, tree_len_u64) = tree.ok_or(LoadError::InvalidTree)?;
     let tree_len = usize::try_from(tree_len_u64).map_err(|_| LoadError::IntegerOverflow)?;
-    let (total_len, offsets) = if let Some((_, aggr_len_u64, _)) = aggr {
+    if let Some((aggr_off, aggr_len_u64, aggr_critical)) = aggr {
         let aggr_len = usize::try_from(aggr_len_u64).map_err(|_| LoadError::IntegerOverflow)?;
-        plan_container(&[tree_len, aggr_len])?
+        let (total_len, offsets) = plan_container(&[tree_len, aggr_len])?;
+        Ok(TreeContainerPlan {
+            tree_off,
+            tree_len,
+            tree_out: offsets[0],
+            aggr: Some((aggr_off, aggr_len, offsets[1], aggr_critical)),
+            total_len,
+        })
     } else {
-        plan_container(&[tree_len])?
-    };
+        let (total_len, offsets) = plan_container(&[tree_len])?;
+        Ok(TreeContainerPlan {
+            tree_off,
+            tree_len,
+            tree_out: offsets[0],
+            aggr: None,
+            total_len,
+        })
+    }
+}
 
-    let mut out = vec![0u8; total_len];
-    let chunk_count_out: u32 = if aggr.is_some() { 2 } else { 1 };
+pub(super) fn write_tree_container_header(out: &mut [u8], plan: &TreeContainerPlan) {
+    let chunk_count_out: u32 = if plan.aggr.is_some() { 2 } else { 1 };
     out[0..8].copy_from_slice(b"PSINDEX\0");
     out[8..16].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
     out[16..20].copy_from_slice(&chunk_count_out.to_le_bytes());
@@ -203,21 +262,36 @@ pub fn read_tree_container<R: RangeReader>(reader: &R) -> Result<Vec<u8>, Stream
             buf[base + 8..base + 16].copy_from_slice(&(off as u64).to_le_bytes());
             buf[base + 16..base + 24].copy_from_slice(&(len as u64).to_le_bytes());
         };
-    write_entry(&mut out, 0, &TAG_TREE, true, offsets[0], tree_len);
-    if let Some((_, aggr_len_u64, aggr_critical)) = aggr {
-        write_entry(
-            &mut out,
-            1,
-            &TAG_AGGR,
-            aggr_critical,
-            offsets[1],
-            aggr_len_u64 as usize,
-        );
+    write_entry(out, 0, &TAG_TREE, true, plan.tree_out, plan.tree_len);
+    if let Some((_, aggr_len, aggr_out, aggr_critical)) = plan.aggr {
+        write_entry(out, 1, &TAG_AGGR, aggr_critical, aggr_out, aggr_len);
     }
-    reader.read_exact_at(tree_off, &mut out[offsets[0]..offsets[0] + tree_len])?;
-    if let Some((aggr_off, aggr_len_u64, _)) = aggr {
-        let aggr_len = aggr_len_u64 as usize;
-        reader.read_exact_at(aggr_off, &mut out[offsets[1]..offsets[1] + aggr_len])?;
+}
+
+/// Read only the `TREE` chunk (and optional `AGGR` chunk) from `reader` into a
+/// standalone PSINDEX container buffer, skipping all payload, prefix, and
+/// metadata chunks.
+///
+/// The returned bytes load straight into [`Index2D::from_bytes`](crate::Index2D::from_bytes)
+/// or [`Index3D::from_bytes`](crate::Index3D::from_bytes) without bringing a
+/// large payload section into memory. Unknown critical chunks are rejected.
+pub fn read_tree_container<R: RangeReader>(reader: &R) -> Result<Vec<u8>, StreamError> {
+    let file_len = reader.len();
+    let mut head = [0u8; SUPERBLOCK_LEN];
+    reader.read_exact_at(0, &mut head)?;
+    let (dir_len, dir_end) = parse_superblock_dir_span(&head, file_len)?;
+    let mut dir = vec![0u8; dir_len];
+    reader.read_exact_at(SUPERBLOCK_LEN as u64, &mut dir)?;
+
+    let plan = parse_tree_container_plan(&dir, dir_end, file_len)?;
+    let mut out = vec![0u8; plan.total_len];
+    write_tree_container_header(&mut out, &plan);
+    reader.read_exact_at(
+        plan.tree_off,
+        &mut out[plan.tree_out..plan.tree_out + plan.tree_len],
+    )?;
+    if let Some((aggr_off, aggr_len, aggr_out, _)) = plan.aggr {
+        reader.read_exact_at(aggr_off, &mut out[aggr_out..aggr_out + aggr_len])?;
     }
     Ok(out)
 }

@@ -39,7 +39,7 @@ mod planner;
 mod readers;
 
 #[cfg(feature = "async")]
-pub use self::async_io::AsyncRangeReader;
+pub use self::async_io::{AsyncRangeReader, read_tree_container_async};
 pub use self::core::PayloadPrefix;
 pub(crate) use self::core::{StreamCore, read_index};
 pub use self::directory::{StreamDirectory, read_tree_container};

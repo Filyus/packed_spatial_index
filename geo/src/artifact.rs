@@ -1888,6 +1888,18 @@ impl GeoArtifactDirectory {
     pub fn has_payload(&self) -> bool {
         self.inner.has_payload()
     }
+
+    /// Cached root bounding box for a 2D artifact (`f64` or `f32`), or `None`
+    /// if empty or 3D. Performs no I/O.
+    pub fn extent_2d(&self) -> Option<Box2D> {
+        self.inner.extent_2d()
+    }
+
+    /// Cached root bounding box for a 3D artifact (`f64` or `f32`), or `None`
+    /// if empty or 2D. Performs no I/O.
+    pub fn extent_3d(&self) -> Option<Box3D> {
+        self.inner.extent_3d()
+    }
 }
 
 impl<R: RangeReader> GeoArtifactIndex3D<R> {

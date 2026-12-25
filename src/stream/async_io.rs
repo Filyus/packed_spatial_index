@@ -8,6 +8,9 @@ use crate::persistence::SUPERBLOCK_LEN;
 use super::core::{
     EstimateMachine, EstimateStep, TraverseMachine, TraverseStep, emit_leaf_ids, emit_leaf_ids_try,
 };
+use super::directory::{
+    parse_superblock_dir_span, parse_tree_container_plan, write_tree_container_header,
+};
 use super::limits::{Budget, COALESCE_GAP_BYTES};
 use super::open::{OpenBytes, OpenStep, head_len, plan_open};
 use super::payload::{PayloadsMachine, PrefixesMachine, RankPayloadsMachine, WaveMachine};
@@ -46,6 +49,56 @@ pub trait AsyncRangeReader {
     fn len(&self) -> Option<u64> {
         None
     }
+}
+
+/// Async counterpart of [`read_tree_container`](super::read_tree_container):
+/// read only the `TREE` chunk (and optional `AGGR` chunk) into a standalone
+/// PSINDEX container, skipping payload, prefix, and metadata chunks.
+///
+/// When both `TREE` and `AGGR` are present, they are fetched concurrently.
+pub async fn read_tree_container_async<R: AsyncRangeReader>(
+    reader: &R,
+) -> Result<Vec<u8>, StreamError> {
+    let file_len = reader.len();
+    let mut head = [0u8; SUPERBLOCK_LEN];
+    reader.read_exact_at(0, &mut head).await?;
+    let (dir_len, dir_end) = parse_superblock_dir_span(&head, file_len)?;
+    let mut dir = vec![0u8; dir_len];
+    reader
+        .read_exact_at(SUPERBLOCK_LEN as u64, &mut dir)
+        .await?;
+
+    let plan = parse_tree_container_plan(&dir, dir_end, file_len)?;
+    let mut out = vec![0u8; plan.total_len];
+    write_tree_container_header(&mut out, &plan);
+    if let Some((aggr_off, aggr_len, aggr_out, _)) = plan.aggr {
+        let (tree_slice, aggr_slice) = if plan.tree_out < aggr_out {
+            let (left, right) = out.split_at_mut(aggr_out);
+            (
+                &mut left[plan.tree_out..plan.tree_out + plan.tree_len],
+                &mut right[..aggr_len],
+            )
+        } else {
+            let (left, right) = out.split_at_mut(plan.tree_out);
+            (
+                &mut right[..plan.tree_len],
+                &mut left[aggr_out..aggr_out + aggr_len],
+            )
+        };
+        futures_util::future::try_join_all([
+            reader.read_exact_at(plan.tree_off, tree_slice),
+            reader.read_exact_at(aggr_off, aggr_slice),
+        ])
+        .await?;
+    } else {
+        reader
+            .read_exact_at(
+                plan.tree_off,
+                &mut out[plan.tree_out..plan.tree_out + plan.tree_len],
+            )
+            .await?;
+    }
+    Ok(out)
 }
 
 /// Validate lengths before constructing any byte buffers. In particular a

@@ -1356,7 +1356,8 @@ fn parse_dir(raw: Option<&str>) -> Result<Vec<f64>, ServerError> {
 fn parse_half_angle(raw: Option<&str>) -> Result<f64, ServerError> {
     let raw = raw.ok_or_else(|| {
         ServerError::InvalidFrustum(
-            "halfAngle is required: the pixel frustum's half-angle in degrees, in (0, 90),              e.g. halfAngle=0.5"
+            "halfAngle is required: the pixel frustum's half-angle in degrees, in (0, 90), \
+             e.g. halfAngle=0.5"
                 .to_string(),
         )
     })?;
@@ -1912,13 +1913,16 @@ fn count_only_outcome(
 ) -> Result<SearchOutcome, ServerError> {
     if predicate == QueryPredicate::Intersects || matches!(query_shape, QueryShape::Radius { .. }) {
         return Err(ServerError::UnsupportedQuery(
-            "count=only counts index matches, which predicate=intersects narrows afterwards              (and a radius query is always exact); drop one of them"
+            "count=only counts index matches, which predicate=intersects narrows afterwards \
+             (and a radius query is always exact); drop one of them"
                 .to_string(),
         ));
     }
     if shape.level == ResultLevel::Feature && collection.entries_may_duplicate_rows() {
         return Err(ServerError::UnsupportedQuery(format!(
-            "collection `{}` can store one source feature as several index entries, so a              feature-level count has to read the matches; use count=only with level=entry,              or drop count=only",
+            "collection `{}` can store one source feature as several index entries, so a \
+             feature-level count has to read the matches; use count=only with level=entry, \
+             or drop count=only",
             collection.id()
         )));
     }
@@ -2243,12 +2247,12 @@ fn header_outcome(
     plan: &PayloadPlan,
     fetch: impl FnOnce(&[GeoMatchHeader]) -> Result<Vec<GeoMatch>, packed_spatial_index_geo::GeoError>,
 ) -> Result<SearchOutcome, ServerError> {
-    GeoMatchHeader::sort_by_entry(&mut headers);
-    if matches!(shape.level, ResultLevel::Feature) {
-        GeoMatchHeader::dedupe_by_feature(&mut headers);
+    match shape.level {
+        ResultLevel::Feature => GeoMatchHeader::dedupe_by_feature(&mut headers),
+        ResultLevel::Entry => GeoMatchHeader::sort_by_entry(&mut headers),
     }
     let number_matched = headers.len();
-    let page = paginate(&headers, offset, limit);
+    let page: Vec<GeoMatchHeader> = headers.into_iter().skip(offset).take(limit).collect();
     Ok(SearchOutcome {
         number_matched: Some(number_matched),
         records: page_records(page, shape, plan, fetch)?,

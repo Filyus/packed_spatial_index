@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::{FromRequestParts, Path, Query, RawQuery, State, rejection::JsonRejection},
-    http::{HeaderValue, Method, Uri, request::Parts},
+    http::{HeaderValue, Method, Uri, header, request::Parts},
     routing::get,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -38,9 +38,10 @@ pub fn router(state: ServerState) -> Router {
 pub fn router_with_cors(state: ServerState, origins: &[String]) -> Result<Router, ServerError> {
     let router = Router::new()
         .route("/health", get(health))
-        // These three take no query parameters, so unlike the two below they
-        // do not use `ValidQuery`: there is nothing a typo could silently
-        // become, and refusing an incidental `?f=json` would only be rude.
+        // These three take no query parameters, so unlike the parameterized
+        // routes below they do not use `ValidQuery`: there is nothing a typo
+        // could silently become, and refusing an incidental `?f=json` would
+        // only be rude.
         .route("/collections", get(collections))
         .route("/collections/{id}", get(collection))
         .route("/collections/{id}/items", get(items))
@@ -94,12 +95,14 @@ pub fn router_with_cors(state: ServerState, origins: &[String]) -> Result<Router
     Ok(router.layer(
         CorsLayer::new()
             .allow_origin(AllowOrigin::list(allowed))
-            .allow_methods([Method::GET, Method::HEAD])
-            // Every GET here takes query parameters, so a browser client
-            // preflights each distinct URL shape; without this a page issuing
-            // many small queries repeats that round trip before every one.
-            // Browsers cap what they honor well under a day regardless
-            // (Firefox 24h, Chromium 2h), so asking for more costs nothing.
+            .allow_methods([Method::GET, Method::HEAD, Method::POST])
+            .allow_headers([header::CONTENT_TYPE])
+            // Every GET here takes query parameters (and POST sends JSON), so a
+            // browser client preflights each distinct URL/method shape; without
+            // this a page issuing many small queries repeats that round trip
+            // before every one. Browsers cap what they honor well under a day
+            // regardless (Firefox 24h, Chromium 2h), so asking for more costs
+            // nothing.
             .max_age(std::time::Duration::from_secs(86400)),
     ))
 }

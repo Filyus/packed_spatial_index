@@ -1702,6 +1702,47 @@ async fn cors_preflight_is_cacheable() {
             .map(|v| v.to_str().unwrap()),
         Some("86400")
     );
+
+    let post_preflight = packed_spatial_index_server::router_with_cors(
+        state_with_payload(PayloadPlan::RowRef),
+        &["https://example.org".to_string()],
+    )
+    .unwrap()
+    .oneshot(
+        Request::builder()
+            .method("OPTIONS")
+            .uri("/collections/places/search")
+            .header("origin", "https://example.org")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        post_preflight
+            .headers()
+            .get("access-control-allow-origin")
+            .map(|v| v.to_str().unwrap()),
+        Some("https://example.org")
+    );
+    let allow_methods = post_preflight
+        .headers()
+        .get("access-control-allow-methods")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(allow_methods.contains("POST"), "{allow_methods}");
+    assert!(!allow_methods.contains("DELETE"), "{allow_methods}");
+    let allow_headers = post_preflight
+        .headers()
+        .get("access-control-allow-headers")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase();
+    assert!(allow_headers.contains("content-type"), "{allow_headers}");
 }
 
 #[tokio::test]

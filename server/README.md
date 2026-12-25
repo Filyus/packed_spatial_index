@@ -35,8 +35,10 @@ Artifact paths are resolved relative to the catalog file.
 
 `cors` lists the browser origins allowed to read this server, exactly — there
 is no wildcard. It is empty by default, so a page from another origin cannot
-read the responses. Since the server has no authentication, opening it to an
-origin is a per-deployment decision rather than a default.
+read the responses. When enabled, it allows `GET`, `HEAD`, and `POST` (for
+`POST /collections/{id}/search`) with the `Content-Type` header. Since the
+server has no authentication, opening it to an origin is a per-deployment
+decision rather than a default.
 
 `[server.limits]` bounds the cost of a single query; the values above are the
 defaults and `0` lifts a limit. A query that exceeds one is answered with 422

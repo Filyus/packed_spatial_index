@@ -42,7 +42,7 @@ mod readers;
 pub use self::async_io::AsyncRangeReader;
 pub use self::core::PayloadPrefix;
 pub(crate) use self::core::{StreamCore, read_index};
-pub use self::directory::StreamDirectory;
+pub use self::directory::{StreamDirectory, read_tree_container};
 pub use self::error::StreamError;
 pub use self::limits::StreamLimits;
 #[cfg(any(unix, windows))]

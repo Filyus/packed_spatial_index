@@ -1557,13 +1557,13 @@ async fn unknown_query_parameters_are_rejected() {
     assert_eq!(json["error"]["code"], "invalid_limit");
 }
 
-/// A 500 says the server failed, not where it keeps its files. The artifact is
-/// reopened per request, so a catalog entry whose file disappears after startup
-/// reaches a client.
+/// Because `Collection` holds one open positioned-read handle, unlinking the
+/// artifact path keeps serving the original snapshot consistently instead of
+/// failing per-request opens or mixing a cached directory with a new file.
 #[tokio::test]
-async fn server_faults_do_not_name_the_artifact_path() {
-    let dir = tempdir().unwrap().keep();
-    let data_dir = dir.join("data");
+async fn shared_reader_serves_consistent_snapshot_after_unlink() {
+    let dir = tempdir().unwrap();
+    let data_dir = dir.path().join("data");
     fs::create_dir(&data_dir).unwrap();
     let artifact = data_dir.join("places.psindex");
     write_artifact_with_request(
@@ -1580,23 +1580,18 @@ async fn server_faults_do_not_name_the_artifact_path() {
         id = "places"
         artifact = "data/places.psindex"
         "#,
-        &dir,
+        dir.path(),
     )
     .unwrap();
     let state = ServerState::from_catalog(catalog).unwrap();
-    // The directory is cached at startup; the file itself is opened per query.
+    // Because Collection holds one open positioned-read handle, unlinking the
+    // path leaves the original snapshot readable instead of mixing a cached
+    // directory with a replacement file or failing on open.
     fs::remove_file(&artifact).unwrap();
 
     let (status, json) = get_json(router(state), "/collections/places/search?bbox=-10,0,0,2").await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(json["error"]["code"], "io");
-    let message = json["error"]["message"].as_str().unwrap();
-    assert!(!message.contains("places.psindex"), "{message}");
-    assert!(!message.contains(&dir.display().to_string()), "{message}");
-    assert!(
-        !message.contains(&artifact.display().to_string()),
-        "{message}"
-    );
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["numberMatched"], 1);
 }
 
 /// CORS is opt-in per deployment: no configured origin means no headers, so a

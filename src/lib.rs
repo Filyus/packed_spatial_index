@@ -199,7 +199,7 @@ pub use stream::FileReader;
 #[cfg(feature = "stream")]
 pub use stream::{
     PayloadPrefix, RangeReader, SliceReader, StreamDirectory, StreamError, StreamIndex2D,
-    StreamIndex2DF32, StreamIndex3D, StreamIndex3DF32, StreamLimits,
+    StreamIndex2DF32, StreamIndex3D, StreamIndex3DF32, StreamLimits, read_tree_container,
 };
 pub use traversal::SearchWorkspace;
 pub use triangle::{

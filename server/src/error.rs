@@ -262,3 +262,27 @@ impl IntoResponse for ServerError {
         (status, Json(body)).into_response()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn io_error_response_redacts_artifact_path() {
+        let path = PathBuf::from("/secret/dir/places.psindex");
+        let err = ServerError::io(
+            &path,
+            io::Error::new(io::ErrorKind::NotFound, "no such file"),
+        );
+        let response = err.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["code"], "io");
+        let message = json["error"]["message"].as_str().unwrap();
+        assert!(!message.contains("places.psindex"), "{message}");
+        assert!(!message.contains("/secret/dir"), "{message}");
+    }
+}

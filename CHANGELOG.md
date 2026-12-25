@@ -8,6 +8,9 @@ All notable changes to this crate are documented here.
 
 - `extent()` is now available on all streaming index types with any reader,
   including async-only readers. It still performs no I/O.
+- Added `read_tree_container` to load only the `TREE` (and optional `AGGR`)
+  chunks from a `RangeReader` into a standalone container, skipping large
+  payload sections when constructing an owned index.
 
 ### Server
 

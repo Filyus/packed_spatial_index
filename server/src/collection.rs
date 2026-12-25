@@ -2,10 +2,12 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
-use packed_spatial_index::{FileReader, Index2D, Index3D, RangeReader, SliceReader, StreamLimits};
+use packed_spatial_index::{
+    FileReader, Index2D, Index3D, RangeReader, SliceReader, StreamLimits, read_tree_container,
+};
 use packed_spatial_index_geo::{
     CoordinateDims, GeoArtifactDirectory, GeoArtifactIndex, GeoArtifactManifest, PayloadPlan,
     open_geo_index,
@@ -76,10 +78,10 @@ pub struct Collection {
     limits: StreamLimits,
     /// An in-memory owned index for queries the streaming artifact does not
     /// carry (the distance join), loaded once on the first request that needs
-    /// it. Artifacts are immutable per the catalog contract, so the index never
-    /// goes stale; a failed load is remembered too, so a broken file costs one
-    /// attempt, not one per request.
-    join_index: OnceLock<Result<JoinIndex, String>>,
+    /// it. Only successful loads are cached, so transient I/O errors do not
+    /// poison the collection until restart.
+    join_index: OnceLock<JoinIndex>,
+    join_load_lock: Mutex<()>,
 }
 
 impl Collection {
@@ -112,6 +114,7 @@ impl Collection {
             extent,
             limits,
             join_index: OnceLock::new(),
+            join_load_lock: Mutex::new(()),
         })
     }
 
@@ -207,34 +210,45 @@ impl Collection {
 
     /// An in-memory owned index for the distance join, loaded once and cached.
     ///
-    /// The load reads the whole artifact and parses it with the core owned
-    /// loader, which accepts both serializable layouts — including the
-    /// interleaved layout the `geo` convert writes by default. The
-    /// dimensionality comes from the `geoM` manifest.
+    /// Reads only the `TREE` (and optional `AGGR`) chunks via
+    /// [`read_tree_container`], skipping payload sections so large
+    /// `RowWkb`/`FeatureJson` bodies are never brought into RAM. Only a
+    /// successful load is stored in the `OnceLock`, allowing retries after
+    /// transient I/O failures.
     pub(crate) fn join_index(&self) -> Result<&JoinIndex, ServerError> {
-        self.join_index
-            .get_or_init(|| {
-                let bytes = std::fs::read(&self.artifact_path).map_err(|e| e.to_string())?;
-                let index = match self.manifest().dims {
-                    CoordinateDims::Xy | CoordinateDims::Xym => JoinIndex::D2(
-                        Index2D::from_bytes(&bytes)
-                            .map_err(|e| format!("artifact failed to load: {e}"))?,
-                    ),
-                    CoordinateDims::Xyz | CoordinateDims::Xyzm => JoinIndex::D3(
-                        Index3D::from_bytes(&bytes)
-                            .map_err(|e| format!("artifact failed to load: {e}"))?,
-                    ),
-                    CoordinateDims::Unknown => {
-                        return Err(format!(
-                            "collection `{}` has unknown dimensions; a distance join needs a 2D or 3D artifact",
-                            self.id
-                        ));
-                    }
-                };
-                Ok(index)
-            })
-            .as_ref()
-            .map_err(|e| ServerError::QueryTask(e.clone()))
+        if let Some(index) = self.join_index.get() {
+            return Ok(index);
+        }
+        let _guard = self
+            .join_load_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(index) = self.join_index.get() {
+            return Ok(index);
+        }
+        let bytes = read_tree_container(&self.reader)
+            .map_err(|e| ServerError::QueryTask(format!("artifact tree failed to load: {e}")))?;
+        let index = match self.manifest().dims {
+            CoordinateDims::Xy | CoordinateDims::Xym => JoinIndex::D2(
+                Index2D::from_bytes(&bytes)
+                    .map_err(|e| ServerError::QueryTask(format!("artifact failed to load: {e}")))?,
+            ),
+            CoordinateDims::Xyz | CoordinateDims::Xyzm => JoinIndex::D3(
+                Index3D::from_bytes(&bytes)
+                    .map_err(|e| ServerError::QueryTask(format!("artifact failed to load: {e}")))?,
+            ),
+            CoordinateDims::Unknown => {
+                return Err(ServerError::QueryTask(format!(
+                    "collection `{}` has unknown dimensions; a distance join needs a 2D or 3D artifact",
+                    self.id
+                )));
+            }
+        };
+        let _ = self.join_index.set(index);
+        Ok(self
+            .join_index
+            .get()
+            .expect("join_index was just initialized"))
     }
 }
 

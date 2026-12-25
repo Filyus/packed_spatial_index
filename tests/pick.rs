@@ -568,6 +568,62 @@ fn non_unit_direction_is_self_consistent() {
     assert!((hits[0].entry_t - 2.5).abs() < 1e-12); // 5 world units / speed 2
 }
 
+#[cfg(feature = "simd")]
+#[test]
+fn simd_and_simd_view_search_pick_match_scalar() {
+    use packed_spatial_index::{SimdIndex3D, SimdIndex3DView};
+
+    let boxes = vec![
+        Box3D::new(10.0, -0.5, -0.5, 11.0, 0.5, 0.5),
+        Box3D::new(4.0, -0.5, -0.5, 5.0, 0.5, 0.5),
+        Box3D::new(6.0, 0.8, 0.0, 7.0, 1.5, 0.5),
+        Box3D::new(20.0, 20.0, 20.0, 21.0, 21.0, 21.0),
+    ];
+    let build = || {
+        let mut b = Index3DBuilder::new(boxes.len()).node_size(2);
+        for &bx in &boxes {
+            b.add(bx);
+        }
+        b
+    };
+    let scalar = build().finish().unwrap();
+    let simd: SimdIndex3D = build().finish_simd().unwrap();
+    let bytes = simd.to_bytes();
+    let view = SimdIndex3DView::from_bytes(&bytes).unwrap();
+
+    let ray = Ray3D::new(Point3D::new(-1.0, 0.0, 0.0), 1.0, 0.0, 0.0, 100.0);
+    let fr = pixel_frustum([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0.25, NEAR, FAR);
+
+    let expected = scalar.search_pick(fr, ray, 10);
+    assert_eq!(expected.len(), 3);
+    assert_eq!(simd.search_pick(fr, ray, 10), expected);
+    assert_eq!(view.search_pick(fr, ray, 10), expected);
+
+    let mut ws = PickWorkspace::default();
+    assert_eq!(
+        simd.search_pick_with(fr, ray, 10, &mut ws),
+        expected.as_slice()
+    );
+    assert_eq!(
+        view.search_pick_with(fr, ray, 10, &mut ws),
+        expected.as_slice()
+    );
+
+    let mut streamed_simd = Vec::new();
+    let _ = simd.search_pick_each(fr, ray, |h| {
+        streamed_simd.push(h);
+        ControlFlow::<()>::Continue(())
+    });
+    assert_eq!(streamed_simd, expected);
+
+    let mut streamed_view = Vec::new();
+    let _ = view.search_pick_each(fr, ray, |h| {
+        streamed_view.push(h);
+        ControlFlow::<()>::Continue(())
+    });
+    assert_eq!(streamed_view, expected);
+}
+
 // ---------------------------------------------------------------- rng
 
 struct SimpleRng(u64);

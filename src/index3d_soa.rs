@@ -31,7 +31,10 @@ use crate::{
         ExactNeighborState, NeighborNodeState, NeighborQuery3D, NeighborState, NeighborWorkspace,
         best_first, max_distance_squared, push_top_k,
     },
-    ordered::{collect_ordered, search_ordered_each},
+    ordered::{
+        PickHit3D, PickWorkspace, collect_ordered, collect_pick, pick_key, search_ordered_each,
+        search_pick_each,
+    },
     persistence::{
         LoadError, parse_aggregates, parse_index, read_f64_le_unchecked, read_u64_le_unchecked,
     },
@@ -396,6 +399,75 @@ impl SimdIndex3D {
             key,
             max_key,
             &mut workspace.queue,
+            &mut visitor,
+        )
+    }
+    /// Items overlapping `region`, ordered for viewport picking: pierced boxes
+    /// first (near-to-far along `ray`), then grazed boxes by increasing
+    /// perpendicular distance. See [`Index3D::search_pick`](crate::Index3D::search_pick).
+    pub fn search_pick<Q>(&self, region: Q, ray: Ray3D, max_results: usize) -> Vec<PickHit3D>
+    where
+        Q: Overlaps3D,
+    {
+        let mut results = Vec::new();
+        self.search_pick_into(region, ray, max_results, &mut results);
+        results
+    }
+
+    /// [`search_pick`](Self::search_pick) into a reused result buffer (cleared
+    /// first). See [`Index3D::search_pick_into`](crate::Index3D::search_pick_into).
+    pub fn search_pick_into<Q>(
+        &self,
+        region: Q,
+        ray: Ray3D,
+        max_results: usize,
+        results: &mut Vec<PickHit3D>,
+    ) where
+        Q: Overlaps3D,
+    {
+        collect_pick(
+            self,
+            max_results,
+            |b| pick_key(&region, ray, b),
+            results,
+            &mut BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY),
+        );
+    }
+
+    /// [`search_pick`](Self::search_pick) reusing a [`PickWorkspace`]. See
+    /// [`Index3D::search_pick_with`](crate::Index3D::search_pick_with).
+    pub fn search_pick_with<'w, Q>(
+        &self,
+        region: Q,
+        ray: Ray3D,
+        max_results: usize,
+        workspace: &'w mut PickWorkspace,
+    ) -> &'w [PickHit3D]
+    where
+        Q: Overlaps3D,
+    {
+        collect_pick(
+            self,
+            max_results,
+            |b| pick_key(&region, ray, b),
+            &mut workspace.results,
+            &mut workspace.queue,
+        );
+        &workspace.results
+    }
+
+    /// Visit the items [`search_pick`](Self::search_pick) would return, in the
+    /// same order. See [`Index3D::search_pick_each`](crate::Index3D::search_pick_each).
+    pub fn search_pick_each<Q, B, F>(&self, region: Q, ray: Ray3D, mut visitor: F) -> ControlFlow<B>
+    where
+        Q: Overlaps3D,
+        F: FnMut(PickHit3D) -> ControlFlow<B>,
+    {
+        search_pick_each(
+            self,
+            usize::MAX,
+            |b| pick_key(&region, ray, b),
+            &mut BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY),
             &mut visitor,
         )
     }
@@ -2920,6 +2992,75 @@ impl<'a> SimdIndex3DView<'a> {
             key,
             max_key,
             &mut workspace.queue,
+            &mut visitor,
+        )
+    }
+    /// Items overlapping `region`, ordered for viewport picking: pierced boxes
+    /// first (near-to-far along `ray`), then grazed boxes by increasing
+    /// perpendicular distance. See [`Index3D::search_pick`](crate::Index3D::search_pick).
+    pub fn search_pick<Q>(&self, region: Q, ray: Ray3D, max_results: usize) -> Vec<PickHit3D>
+    where
+        Q: Overlaps3D,
+    {
+        let mut results = Vec::new();
+        self.search_pick_into(region, ray, max_results, &mut results);
+        results
+    }
+
+    /// [`search_pick`](Self::search_pick) into a reused result buffer (cleared
+    /// first). See [`Index3D::search_pick_into`](crate::Index3D::search_pick_into).
+    pub fn search_pick_into<Q>(
+        &self,
+        region: Q,
+        ray: Ray3D,
+        max_results: usize,
+        results: &mut Vec<PickHit3D>,
+    ) where
+        Q: Overlaps3D,
+    {
+        collect_pick(
+            self,
+            max_results,
+            |b| pick_key(&region, ray, b),
+            results,
+            &mut BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY),
+        );
+    }
+
+    /// [`search_pick`](Self::search_pick) reusing a [`PickWorkspace`]. See
+    /// [`Index3D::search_pick_with`](crate::Index3D::search_pick_with).
+    pub fn search_pick_with<'w, Q>(
+        &self,
+        region: Q,
+        ray: Ray3D,
+        max_results: usize,
+        workspace: &'w mut PickWorkspace,
+    ) -> &'w [PickHit3D]
+    where
+        Q: Overlaps3D,
+    {
+        collect_pick(
+            self,
+            max_results,
+            |b| pick_key(&region, ray, b),
+            &mut workspace.results,
+            &mut workspace.queue,
+        );
+        &workspace.results
+    }
+
+    /// Visit the items [`search_pick`](Self::search_pick) would return, in the
+    /// same order. See [`Index3D::search_pick_each`](crate::Index3D::search_pick_each).
+    pub fn search_pick_each<Q, B, F>(&self, region: Q, ray: Ray3D, mut visitor: F) -> ControlFlow<B>
+    where
+        Q: Overlaps3D,
+        F: FnMut(PickHit3D) -> ControlFlow<B>,
+    {
+        search_pick_each(
+            self,
+            usize::MAX,
+            |b| pick_key(&region, ray, b),
+            &mut BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY),
             &mut visitor,
         )
     }

@@ -85,6 +85,9 @@ pub enum ServerError {
     /// The requested result level cannot run for this collection.
     #[error("unsupported level: {0}")]
     UnsupportedLevel(String),
+    /// The request body exceeded the server's configured `max_body_bytes`.
+    #[error("payload too large: {0}")]
+    PayloadTooLarge(String),
     /// The query exceeded the catalog's per-query cost limits.
     #[error("query too large: {0}")]
     QueryTooLarge(String),
@@ -163,6 +166,7 @@ impl ServerError {
                 StatusCode::NOT_FOUND
             }
             ServerError::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
+            ServerError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             ServerError::UnsupportedQuery(_)
             | ServerError::UnsupportedPayload(_)
             | ServerError::UnsupportedPredicate(_)
@@ -203,6 +207,7 @@ impl ServerError {
             ServerError::UnsupportedPayload(_) => "unsupported_payload",
             ServerError::UnsupportedPredicate(_) => "unsupported_predicate",
             ServerError::UnsupportedLevel(_) => "unsupported_level",
+            ServerError::PayloadTooLarge(_) => "payload_too_large",
             ServerError::QueryTooLarge(_) => "query_too_large",
             ServerError::Config(_) | ServerError::Toml(_) => "configuration",
             ServerError::Io { .. } => "io",

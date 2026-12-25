@@ -1842,6 +1842,79 @@ async fn health_and_collections_work() {
 }
 
 #[tokio::test]
+async fn get_endpoints_return_etag_and_honor_if_none_match() {
+    let app = router(state_with_payload(PayloadPlan::RowRef));
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/collections/places/search?bbox=-10,0,0,2")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get("cache-control").is_some());
+    let etag = response
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let not_mod = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/collections/places/search?bbox=-10,0,0,2")
+                .header("if-none-match", format!("W/{etag}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        not_mod.headers().get("etag").unwrap().to_str().unwrap(),
+        etag
+    );
+
+    let miss = app
+        .oneshot(
+            Request::builder()
+                .uri("/collections/places/search?bbox=-10,0,0,2")
+                .header("if-none-match", "\"0000000000000000\"")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(miss.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn post_search_respects_configured_body_limit() {
+    let state = state_with_payload(PayloadPlan::RowRef);
+    let app = packed_spatial_index_server::router_with_options(state, &[], 32).unwrap();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/collections/places/search")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"bbox":[-10,0,0,2],"limit":10,"payload":"summary"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
 async fn search_levels_control_split_entry_grouping() {
     let app = router(state_with_geojson_request(
         ConvertRequest {

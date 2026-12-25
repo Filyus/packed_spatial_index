@@ -16,4 +16,6 @@ mod query;
 pub use catalog::{Catalog, CollectionConfig, ServerConfig};
 pub use collection::{Collection, ServerState, SharedFileReader};
 pub use error::{ErrorBody, ServerError};
-pub use http::{router, router_with_cors, serve, serve_with_cors};
+pub use http::{
+    router, router_with_cors, router_with_options, serve, serve_with_cors, serve_with_options,
+};

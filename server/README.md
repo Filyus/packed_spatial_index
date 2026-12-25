@@ -19,6 +19,7 @@ concurrent requests.
 addr = "127.0.0.1:3000"
 
 cors = []
+max_body_bytes = 2097152
 
 [server.limits]
 max_reads = 0
@@ -37,9 +38,17 @@ Artifact paths are resolved relative to the catalog file.
 `cors` lists the browser origins allowed to read this server, exactly — there
 is no wildcard. It is empty by default, so a page from another origin cannot
 read the responses. When enabled, it allows `GET`, `HEAD`, and `POST` (for
-`POST /collections/{id}/search`) with the `Content-Type` header. Since the
-server has no authentication, opening it to an origin is a per-deployment
-decision rather than a default.
+`POST /collections/{id}/search`) with `Content-Type` and `If-None-Match`, and
+exposes `ETag`. Since the server has no authentication, opening it to an origin
+is a per-deployment decision rather than a default.
+
+`max_body_bytes` caps the JSON body size accepted by
+`POST /collections/{id}/search` (default 2 MiB; `0` disables the limit).
+
+Successful `GET` responses for `/collections/{id}` and its query endpoints carry
+an `ETag` derived from the artifact's `source_fingerprint` and the request URL
+plus `Cache-Control: public, max-age=300`. Sending a matching `If-None-Match`
+returns `304 Not Modified` without executing the query.
 
 `[server.limits]` bounds the cost of a single query; the values above are the
 defaults and `0` lifts a limit. A query that exceeds one is answered with 422

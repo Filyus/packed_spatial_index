@@ -1,7 +1,10 @@
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path, Query, RawQuery, State, rejection::JsonRejection},
-    http::{HeaderValue, Method, Uri, header, request::Parts},
+    extract::{
+        DefaultBodyLimit, FromRequestParts, Path, Query, RawQuery, State, rejection::JsonRejection,
+    },
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -29,6 +32,9 @@ pub fn router(state: ServerState) -> Router {
     router_with_cors(state, &[]).expect("an empty origin list is always valid")
 }
 
+const DEFAULT_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+const CACHE_CONTROL_HEADER: &str = "public, max-age=300";
+
 /// Build the HTTP router, allowing the listed browser origins to read it.
 ///
 /// An empty list adds no CORS headers at all, which is the default: a browser
@@ -36,6 +42,21 @@ pub fn router(state: ServerState) -> Router {
 /// there is no wildcard — because this server has no authentication and
 /// opening it to every origin should be a per-deployment decision.
 pub fn router_with_cors(state: ServerState, origins: &[String]) -> Result<Router, ServerError> {
+    router_with_options(state, origins, DEFAULT_MAX_BODY_BYTES)
+}
+
+/// Build the HTTP router with allowed CORS origins and a `POST /search` body
+/// size limit (`0` disables the limit).
+pub fn router_with_options(
+    state: ServerState,
+    origins: &[String],
+    max_body_bytes: usize,
+) -> Result<Router, ServerError> {
+    let body_limit = if max_body_bytes == 0 {
+        DefaultBodyLimit::disable()
+    } else {
+        DefaultBodyLimit::max(max_body_bytes)
+    };
     let router = Router::new()
         .route("/health", get(health))
         // These three take no query parameters, so unlike the parameterized
@@ -48,7 +69,10 @@ pub fn router_with_cors(state: ServerState, origins: &[String]) -> Result<Router
         // POST carries the same search as a JSON body, for a polygon too
         // large for a URL. See `search_post` for why the query string must
         // be empty there.
-        .route("/collections/{id}/search", get(search).post(search_post))
+        .route(
+            "/collections/{id}/search",
+            get(search).post(search_post).layer(body_limit),
+        )
         // Distance join: every pair of entries between two collections whose
         // boxes lie within an `max_distance` distance. Joining a collection with
         // itself is the self join: each unordered pair once.
@@ -96,7 +120,8 @@ pub fn router_with_cors(state: ServerState, origins: &[String]) -> Result<Router
         CorsLayer::new()
             .allow_origin(AllowOrigin::list(allowed))
             .allow_methods([Method::GET, Method::HEAD, Method::POST])
-            .allow_headers([header::CONTENT_TYPE])
+            .allow_headers([header::CONTENT_TYPE, header::IF_NONE_MATCH])
+            .expose_headers([header::ETAG])
             // Every GET here takes query parameters (and POST sends JSON), so a
             // browser client preflights each distinct URL/method shape; without
             // this a page issuing many small queries repeats that round trip
@@ -157,7 +182,17 @@ pub async fn serve_with_cors(
     state: ServerState,
     origins: &[String],
 ) -> Result<(), ServerError> {
-    let router = router_with_cors(state, origins)?;
+    serve_with_options(listener, state, origins, DEFAULT_MAX_BODY_BYTES).await
+}
+
+/// Serve with allowed CORS origins and a `POST /search` body size limit.
+pub async fn serve_with_options(
+    listener: tokio::net::TcpListener,
+    state: ServerState,
+    origins: &[String],
+    max_body_bytes: usize,
+) -> Result<(), ServerError> {
+    let router = router_with_options(state, origins, max_body_bytes)?;
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await
@@ -224,45 +259,120 @@ async fn collections(State(state): State<ServerState>) -> Json<Vec<CollectionSum
     Json(summaries)
 }
 
+fn collection_etag(fingerprints: &[&str], uri: &Uri) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for fp in fingerprints {
+        feed(fp.as_bytes());
+        feed(&[0]);
+    }
+    let target = uri.path_and_query().map_or(uri.path(), |pq| pq.as_str());
+    feed(target.as_bytes());
+    format!("\"{hash:016x}\"")
+}
+
+fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
+    headers.get_all(header::IF_NONE_MATCH).iter().any(|val| {
+        val.to_str().is_ok_and(|raw| {
+            raw.split(',').any(|token| {
+                let token = token.trim();
+                if token == "*" {
+                    return true;
+                }
+                token.strip_prefix("W/").unwrap_or(token) == etag
+            })
+        })
+    })
+}
+
+fn not_modified(etag: &str) -> Response {
+    let mut response = StatusCode::NOT_MODIFIED.into_response();
+    if let Ok(value) = HeaderValue::from_str(etag) {
+        response.headers_mut().insert(header::ETAG, value);
+    }
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(CACHE_CONTROL_HEADER),
+    );
+    response
+}
+
+fn with_cache_headers<T: Serialize>(body: Json<T>, etag: &str) -> Response {
+    let mut response = body.into_response();
+    if let Ok(value) = HeaderValue::from_str(etag) {
+        response.headers_mut().insert(header::ETAG, value);
+    }
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(CACHE_CONTROL_HEADER),
+    );
+    response
+}
+
 async fn collection(
     State(state): State<ServerState>,
     Path(id): Path<String>,
-) -> Result<Json<CollectionDetail>, ServerError> {
+    uri: Uri,
+    headers: HeaderMap,
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
-    Ok(Json(CollectionDetail::new(&collection)))
+    let etag = collection_etag(&[collection.manifest().source_fingerprint.as_str()], &uri);
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    Ok(with_cache_headers(
+        Json(CollectionDetail::new(&collection)),
+        &etag,
+    ))
 }
 
 async fn items(
     State(state): State<ServerState>,
     Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<SearchParams>,
-) -> Result<Json<crate::query::FeatureCollectionResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
-    Ok(Json(
-        query_blocking(move || items_response(&collection, params)).await?,
-    ))
+    let etag = collection_etag(&[collection.manifest().source_fingerprint.as_str()], &uri);
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    let resp = query_blocking(move || items_response(&collection, params)).await?;
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 async fn search(
     State(state): State<ServerState>,
     Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<SearchParams>,
-) -> Result<Json<crate::query::SearchResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
+    let etag = collection_etag(&[collection.manifest().source_fingerprint.as_str()], &uri);
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
     // `count=estimate` reads only the cached directory in memory, so skip
     // `spawn_blocking`.
-    if params.count.as_deref() == Some("estimate") {
-        return Ok(Json(search_response(&collection, params)?));
-    }
-    Ok(Json(
-        query_blocking(move || search_response(&collection, params)).await?,
-    ))
+    let resp = if params.count.as_deref() == Some("estimate") {
+        search_response(&collection, params)?
+    } else {
+        query_blocking(move || search_response(&collection, params)).await?
+    };
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 /// Distance join between two collections: every pair of entries whose boxes
@@ -271,17 +381,28 @@ async fn search(
 async fn join(
     State(state): State<ServerState>,
     Path((id, other)): Path<(String, String)>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<JoinParams>,
-) -> Result<Json<crate::query::JoinResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
     let other = state
         .collection(&other)
         .ok_or(ServerError::CollectionNotFound(other))?;
-    Ok(Json(
-        query_blocking(move || join_response(&collection, &other, params)).await?,
-    ))
+    let etag = collection_etag(
+        &[
+            collection.manifest().source_fingerprint.as_str(),
+            other.manifest().source_fingerprint.as_str(),
+        ],
+        &uri,
+    );
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    let resp = query_blocking(move || join_response(&collection, &other, params)).await?;
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 /// The single nearest pair between `id` and `other`, or within `id` when
@@ -289,17 +410,28 @@ async fn join(
 async fn closest_pair(
     State(state): State<ServerState>,
     Path((id, other)): Path<(String, String)>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<ClosestPairParams>,
-) -> Result<Json<crate::query::ClosestPairResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
     let other = state
         .collection(&other)
         .ok_or(ServerError::CollectionNotFound(other))?;
-    Ok(Json(
-        query_blocking(move || closest_pair_response(&collection, &other, params)).await?,
-    ))
+    let etag = collection_etag(
+        &[
+            collection.manifest().source_fingerprint.as_str(),
+            other.manifest().source_fingerprint.as_str(),
+        ],
+        &uri,
+    );
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    let resp = query_blocking(move || closest_pair_response(&collection, &other, params)).await?;
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 /// Distance anti-join: entries of `id` with no entry of `other` within
@@ -307,17 +439,28 @@ async fn closest_pair(
 async fn anti_join(
     State(state): State<ServerState>,
     Path((id, other)): Path<(String, String)>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<AntiJoinParams>,
-) -> Result<Json<crate::query::AntiJoinResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
     let other = state
         .collection(&other)
         .ok_or(ServerError::CollectionNotFound(other))?;
-    Ok(Json(
-        query_blocking(move || anti_join_response(&collection, &other, params)).await?,
-    ))
+    let etag = collection_etag(
+        &[
+            collection.manifest().source_fingerprint.as_str(),
+            other.manifest().source_fingerprint.as_str(),
+        ],
+        &uri,
+    );
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    let resp = query_blocking(move || anti_join_response(&collection, &other, params)).await?;
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 /// Components of one collection's `max_distance`-proximity graph. See
@@ -325,42 +468,57 @@ async fn anti_join(
 async fn components(
     State(state): State<ServerState>,
     Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<ComponentsParams>,
-) -> Result<Json<crate::query::ComponentsResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
-    Ok(Json(
-        query_blocking(move || components_response(&collection, params)).await?,
-    ))
+    let etag = collection_etag(&[collection.manifest().source_fingerprint.as_str()], &uri);
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    let resp = query_blocking(move || components_response(&collection, params)).await?;
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 /// The k entries nearest a point. See `nearest_response`.
 async fn nearest(
     State(state): State<ServerState>,
     Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<NearestParams>,
-) -> Result<Json<crate::query::NearestResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
-    Ok(Json(
-        query_blocking(move || nearest_response(&collection, params)).await?,
-    ))
+    let etag = collection_etag(&[collection.manifest().source_fingerprint.as_str()], &uri);
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    let resp = query_blocking(move || nearest_response(&collection, params)).await?;
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 /// The click's ordered broad phase. See `pick_response`.
 async fn pick(
     State(state): State<ServerState>,
     Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
     ValidQuery(params): ValidQuery<PickParams>,
-) -> Result<Json<crate::query::PickResponse>, ServerError> {
+) -> Result<Response, ServerError> {
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
-    Ok(Json(
-        query_blocking(move || pick_response(&collection, params)).await?,
-    ))
+    let etag = collection_etag(&[collection.manifest().source_fingerprint.as_str()], &uri);
+    if if_none_match(&headers, &etag) {
+        return Ok(not_modified(&etag));
+    }
+    let resp = query_blocking(move || pick_response(&collection, params)).await?;
+    Ok(with_cache_headers(Json(resp), &etag))
 }
 
 /// `POST /collections/{id}/search` -- the same search, sent as a body.
@@ -380,7 +538,13 @@ async fn search_post(
             "a POST search is described by its body; send no query string".to_string(),
         ));
     }
-    let Json(body) = body.map_err(|rejection| ServerError::InvalidQuery(rejection.body_text()))?;
+    let Json(body) = body.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ServerError::PayloadTooLarge(rejection.body_text())
+        } else {
+            ServerError::InvalidQuery(rejection.body_text())
+        }
+    })?;
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;

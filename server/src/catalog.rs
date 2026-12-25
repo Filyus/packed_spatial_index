@@ -38,6 +38,13 @@ pub struct ServerConfig {
     /// deployment rather than a value to type once.
     #[serde(default)]
     pub cors: Vec<String>,
+    /// Maximum JSON request body size (in bytes) accepted by
+    /// `POST /collections/{id}/search`.
+    ///
+    /// Defaults to 2 MiB (matching axum's default); set to `0` to disable the
+    /// limit for deployments serving very large polygons behind a proxy.
+    #[serde(default = "default_max_body_bytes")]
+    pub max_body_bytes: usize,
 }
 
 impl Default for ServerConfig {
@@ -46,8 +53,13 @@ impl Default for ServerConfig {
             addr: default_addr(),
             limits: LimitsConfig::default(),
             cors: Vec::new(),
+            max_body_bytes: default_max_body_bytes(),
         }
     }
+}
+
+fn default_max_body_bytes() -> usize {
+    2 * 1024 * 1024
 }
 
 fn default_addr() -> SocketAddr {

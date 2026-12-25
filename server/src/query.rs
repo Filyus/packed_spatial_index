@@ -540,9 +540,26 @@ impl CollectionDetail {
 
 /// Return query capabilities for a collection.
 pub fn capabilities(collection: &Collection) -> Capabilities {
-    let payload_kind = PayloadKind::from(&collection.manifest().payload_plan);
+    let manifest = collection.manifest();
+    capabilities_for(
+        manifest.dims,
+        &manifest.payload_plan,
+        collection.supports_intersects_predicate(),
+        stores_feature_ids(manifest),
+        collection.entries_may_duplicate_rows(),
+    )
+}
+
+fn capabilities_for(
+    dims: CoordinateDims,
+    payload_plan: &PayloadPlan,
+    supports_intersects: bool,
+    stores_ids: bool,
+    entries_may_duplicate_rows: bool,
+) -> Capabilities {
+    let payload_kind = PayloadKind::from(payload_plan);
     let mut predicates = vec![QueryPredicate::Bbox];
-    if collection.supports_intersects_predicate() {
+    if supports_intersects {
         predicates.push(QueryPredicate::Intersects);
     }
     let levels = if payload_kind == PayloadKind::None {
@@ -553,7 +570,7 @@ pub fn capabilities(collection: &Collection) -> Capabilities {
     // `full` is still accepted everywhere — a client querying a mixed catalog
     // should not have to vary its request per collection — but advertising it
     // would promise detail this collection cannot produce.
-    let identity_modes = if stores_feature_ids(collection.manifest()) {
+    let identity_modes = if stores_ids {
         vec![IdentityMode::Ref, IdentityMode::Full]
     } else {
         vec![IdentityMode::Ref]
@@ -564,7 +581,7 @@ pub fn capabilities(collection: &Collection) -> Capabilities {
     // the matches after all. Such a collection advertises `only` for
     // `level=entry` and refuses it for `level=feature`; advertising it
     // unconditionally would promise a number the server has to reject.
-    let count_modes = if collection.entries_may_duplicate_rows() {
+    let count_modes = if entries_may_duplicate_rows {
         vec![CountMode::Records]
     } else {
         vec![CountMode::Records, CountMode::Only, CountMode::Estimate]
@@ -572,19 +589,20 @@ pub fn capabilities(collection: &Collection) -> Capabilities {
     // A frustum is a 3D region; a 2D artifact has no z to test it against. A
     // radius is the other way round -- it is a lon/lat cap narrowed against
     // source geometry, so it needs what exact filtering needs.
+    let is_3d_dims = is_3d(dims);
     let mut query_shapes = vec![QueryShapeKind::Bbox];
-    if matches!(collection.manifest().dims, CoordinateDims::Xyz) {
+    if is_3d_dims {
         query_shapes.push(QueryShapeKind::Frustum);
     } else {
         // A polygon prunes the traversal by itself, so any 2D artifact takes
         // one; a radius is narrowed against source geometry afterwards, so it
         // needs an artifact that can be filtered exactly.
         query_shapes.push(QueryShapeKind::Polygon);
-        if collection.supports_intersects_predicate() {
+        if supports_intersects {
             query_shapes.push(QueryShapeKind::Radius);
         }
     }
-    let nearest_metrics = if matches!(collection.manifest().dims, CoordinateDims::Xyz) {
+    let nearest_metrics = if is_3d_dims {
         vec![NearestMetric::Planar]
     } else {
         vec![NearestMetric::Planar, NearestMetric::Spherical]
@@ -1083,7 +1101,7 @@ pub fn nearest_response(
     params: NearestParams,
 ) -> Result<NearestResponse, ServerError> {
     let manifest = collection.manifest();
-    let is_3d = matches!(manifest.dims, CoordinateDims::Xyz | CoordinateDims::Xyzm);
+    let is_3d = is_3d(manifest.dims);
     let point = parse_point(params.point.as_deref(), if is_3d { 3 } else { 2 })?;
     let k = parse_k(params.k.as_deref())?;
     let within = parse_optional_max_distance(params.within.as_deref())?;
@@ -1246,7 +1264,7 @@ pub fn pick_response(
     params: PickParams,
 ) -> Result<PickResponse, ServerError> {
     let manifest = collection.manifest();
-    if !matches!(manifest.dims, CoordinateDims::Xyz | CoordinateDims::Xyzm) {
+    if !is_3d(manifest.dims) {
         return Err(ServerError::UnsupportedQuery(format!(
             "collection `{}` is 2D; a pick is a 3D question (a ray and a pixel frustum)",
             collection.id()
@@ -2623,6 +2641,10 @@ fn parse_identity_mode(raw: Option<&str>) -> Result<IdentityMode, ServerError> {
     }
 }
 
+fn is_3d(dims: CoordinateDims) -> bool {
+    matches!(dims, CoordinateDims::Xyz | CoordinateDims::Xyzm)
+}
+
 fn paginate<T: Clone>(records: &[T], offset: usize, limit: usize) -> Vec<T> {
     if offset >= records.len() {
         return Vec::new();
@@ -2678,6 +2700,42 @@ mod tests {
             QueryPredicate::Intersects
         );
         assert!(parse_predicate(Some("exact")).is_err());
+    }
+
+    #[test]
+    fn capabilities_treats_xyzm_as_3d() {
+        let caps = capabilities_for(
+            CoordinateDims::Xyzm,
+            &PayloadPlan::RowRef,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(
+            caps.query_shapes,
+            vec![QueryShapeKind::Bbox, QueryShapeKind::Frustum]
+        );
+        assert_eq!(caps.nearest_metrics, vec![NearestMetric::Planar]);
+
+        let caps_2d = capabilities_for(
+            CoordinateDims::Xym,
+            &PayloadPlan::RowWkb,
+            true,
+            false,
+            false,
+        );
+        assert_eq!(
+            caps_2d.query_shapes,
+            vec![
+                QueryShapeKind::Bbox,
+                QueryShapeKind::Polygon,
+                QueryShapeKind::Radius,
+            ]
+        );
+        assert_eq!(
+            caps_2d.nearest_metrics,
+            vec![NearestMetric::Planar, NearestMetric::Spherical]
+        );
     }
 
     #[test]

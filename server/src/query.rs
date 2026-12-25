@@ -2194,13 +2194,15 @@ fn match_outcome(
     offset: usize,
     limit: usize,
 ) -> SearchOutcome {
-    GeoMatch::sort_by_entry(&mut matches);
-    if matches!(shape.level, ResultLevel::Feature) {
-        GeoMatch::dedupe_by_feature(&mut matches);
+    match shape.level {
+        ResultLevel::Feature => GeoMatch::dedupe_by_feature(&mut matches),
+        ResultLevel::Entry => GeoMatch::sort_by_entry(&mut matches),
     }
     let number_matched = matches.len();
-    let records = paginate(&matches, offset, limit)
+    let records = matches
         .into_iter()
+        .skip(offset)
+        .take(limit)
         .map(|m| match_record(m.entry_id, Some(m.feature), m.payload, shape))
         .collect();
     SearchOutcome {

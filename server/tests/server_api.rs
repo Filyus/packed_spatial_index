@@ -2254,3 +2254,60 @@ async fn count_estimate_refuses_non_bbox_shapes_and_exact_predicates() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
 }
+
+#[tokio::test]
+async fn exact_pages_follow_feature_grouping() {
+    for payload in [
+        PayloadPlan::RowWkb,
+        PayloadPlan::FeatureJson {
+            properties: PropertyProjection::AllNonGeometry,
+        },
+    ] {
+        for (doc, features) in [(sample_geojson(), 2usize), (antimeridian_geojson(), 1)] {
+            let app = router(state_with_geojson_request(
+                ConvertRequest {
+                    envelope: EnvelopePolicy::Geographic {
+                        antimeridian: AntimeridianPolicy::Split,
+                    },
+                    payload: payload.clone(),
+                    ..ConvertRequest::default()
+                },
+                doc,
+            ));
+            for level in ["entry", "feature"] {
+                let count = if level == "entry" { 2 } else { features };
+                let url = format!(
+                    "/collections/places/search?bbox=-180,-90,180,90&predicate=intersects&level={level}&payload=full"
+                );
+                let (status, whole) = get_json(app.clone(), &url).await;
+                assert_eq!(status, StatusCode::OK, "{whole}");
+                assert_eq!(whole["numberMatched"], count);
+                assert_eq!(whole["numberReturned"], count);
+                for i in 0..count {
+                    assert_eq!(whole["matches"][i]["entryId"], i);
+                }
+                if level == "feature" {
+                    assert!(whole["matches"][0]["featureRef"].get("part").is_none());
+                }
+                for offset in 0..=count + 1 {
+                    let (status, page) =
+                        get_json(app.clone(), &format!("{url}&limit=1&offset={offset}")).await;
+                    assert_eq!(status, StatusCode::OK);
+                    let mut expected = whole.clone();
+                    expected["query"]["limit"] = json!(1);
+                    expected["query"]["offset"] = json!(offset);
+                    expected["numberReturned"] = json!(usize::from(offset < count));
+                    expected["matches"] = json!(
+                        whole["matches"]
+                            .as_array()
+                            .unwrap()
+                            .get(offset)
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                    );
+                    assert_eq!(page, expected);
+                }
+            }
+        }
+    }
+}

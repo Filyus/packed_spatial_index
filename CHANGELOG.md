@@ -8,6 +8,11 @@ All notable changes to this crate are documented here.
 
 - `extent()` is now available on all streaming index types with any reader,
   including async-only readers. It still performs no I/O.
+
+### Server
+
+- Exact 2D searches move decoded records into the requested page without
+  cloning WKB or GeoJSON payloads. Feature results are sorted only once.
 ### Search
 
 - Raycasts preserve nonzero directions whose reciprocals overflow, including

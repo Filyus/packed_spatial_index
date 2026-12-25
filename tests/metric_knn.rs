@@ -303,3 +303,59 @@ fn haversine_preserves_resolution_at_the_antipode_and_meridian() {
     let actual = haversine_distance_2d((lon, 0.0), greenwich, EARTH_RADIUS_M);
     assert!((actual - expected).abs() <= expected.next_up() - expected);
 }
+
+#[cfg(feature = "simd")]
+#[test]
+fn simd_and_simd_view_neighbors_metric_match_scalar() {
+    use packed_spatial_index::{SimdIndex2DView, SimdIndex3DView};
+
+    let bs2 = boxes2(64, 11);
+    let mut b2 = Index2DBuilder::new(bs2.len()).node_size(4);
+    bs2.iter().for_each(|&x| b2.add(x));
+    let scalar2 = b2.finish().unwrap();
+    let mut b2s = Index2DBuilder::new(bs2.len()).node_size(4);
+    bs2.iter().for_each(|&x| b2s.add(x));
+    let simd2 = b2s.finish_simd().unwrap();
+    let bytes2 = simd2.to_bytes();
+    let view2 = SimdIndex2DView::from_bytes(&bytes2).unwrap();
+
+    let m2 = |bx| dist2((250.0, 250.0), bx);
+    let exp2 = scalar2.neighbors_metric(m2, 10, f64::INFINITY);
+    assert_eq!(simd2.neighbors_metric(m2, 10, f64::INFINITY), exp2);
+    assert_eq!(view2.neighbors_metric(m2, 10, f64::INFINITY), exp2);
+    let mut vis2 = Vec::new();
+    let _ = simd2.neighbors_metric_each(m2, f64::INFINITY, |i, _| {
+        vis2.push(i);
+        if vis2.len() == 10 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    assert_eq!(vis2, exp2);
+
+    let bs3 = boxes3(64, 13);
+    let mut b3 = Index3DBuilder::new(bs3.len()).node_size(4);
+    bs3.iter().for_each(|&x| b3.add(x));
+    let scalar3 = b3.finish().unwrap();
+    let mut b3s = Index3DBuilder::new(bs3.len()).node_size(4);
+    bs3.iter().for_each(|&x| b3s.add(x));
+    let simd3 = b3s.finish_simd().unwrap();
+    let bytes3 = simd3.to_bytes();
+    let view3 = SimdIndex3DView::from_bytes(&bytes3).unwrap();
+
+    let m3 = |bx| manhattan3((250.0, 250.0, 250.0), bx);
+    let exp3 = scalar3.neighbors_metric(m3, 10, f64::INFINITY);
+    assert_eq!(simd3.neighbors_metric(m3, 10, f64::INFINITY), exp3);
+    assert_eq!(view3.neighbors_metric(m3, 10, f64::INFINITY), exp3);
+    let mut vis3 = Vec::new();
+    let _ = view3.neighbors_metric_each(m3, f64::INFINITY, |i, _| {
+        vis3.push(i);
+        if vis3.len() == 10 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    assert_eq!(vis3, exp3);
+}

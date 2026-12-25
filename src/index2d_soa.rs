@@ -29,7 +29,7 @@ use crate::{
     },
     neighbors::{
         ExactNeighborState, NeighborNodeState, NeighborQuery2D, NeighborState, NeighborWorkspace,
-        best_first, max_distance_squared, push_top_k,
+        best_first, max_distance_squared, metric_knn, push_top_k,
     },
     ordered::{collect_ordered, search_ordered_each},
     persistence::{
@@ -953,6 +953,69 @@ impl SimdIndex2D {
             max_distance,
             &mut workspace.queue,
             &mut workspace.node_queue,
+            &mut visitor,
+        )
+    }
+
+    /// Return up to `max_results` item indices nearest under a custom lower-bound
+    /// `metric`. See [`Index2D::neighbors_metric`](crate::Index2D::neighbors_metric).
+    pub fn neighbors_metric<M: Fn(Box2D) -> f64>(
+        &self,
+        metric: M,
+        max_results: usize,
+        max_distance: f64,
+    ) -> Vec<usize> {
+        let mut results = Vec::new();
+        self.neighbors_metric_into(metric, max_results, max_distance, &mut results);
+        results
+    }
+
+    /// [`neighbors_metric`](Self::neighbors_metric) into a reused buffer (cleared first).
+    pub fn neighbors_metric_into<M: Fn(Box2D) -> f64>(
+        &self,
+        metric: M,
+        max_results: usize,
+        max_distance: f64,
+        results: &mut Vec<usize>,
+    ) {
+        results.clear();
+        let mut queue = BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY);
+        metric_knn::collect_neighbors(
+            self.tree_num_nodes(),
+            self.tree_num_items(),
+            self.tree_node_size(),
+            |node| self.level_bounds[upper_bound_level(&self.level_bounds, node)],
+            |pos| self.tree_index(pos),
+            max_results,
+            max_distance,
+            |pos| Some(metric(self.tree_bounds(pos))),
+            results,
+            &mut queue,
+        );
+    }
+
+    /// Visit items in nondecreasing custom-`metric` distance. See
+    /// [`Index2D::neighbors_metric_each`](crate::Index2D::neighbors_metric_each).
+    pub fn neighbors_metric_each<B, M, F>(
+        &self,
+        metric: M,
+        max_distance: f64,
+        mut visitor: F,
+    ) -> ControlFlow<B>
+    where
+        M: Fn(Box2D) -> f64,
+        F: FnMut(usize, f64) -> ControlFlow<B>,
+    {
+        let mut queue = BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY);
+        metric_knn::neighbors_each(
+            self.tree_num_nodes(),
+            self.tree_num_items(),
+            self.tree_node_size(),
+            |node| self.level_bounds[upper_bound_level(&self.level_bounds, node)],
+            |pos| self.tree_index(pos),
+            max_distance,
+            |pos| Some(metric(self.tree_bounds(pos))),
+            &mut queue,
             &mut visitor,
         )
     }
@@ -3537,6 +3600,69 @@ impl<'a> SimdIndex2DView<'a> {
             max_distance,
             &mut workspace.queue,
             &mut workspace.node_queue,
+            &mut visitor,
+        )
+    }
+
+    /// Return up to `max_results` item indices nearest under a custom lower-bound
+    /// `metric`. See [`Index2D::neighbors_metric`](crate::Index2D::neighbors_metric).
+    pub fn neighbors_metric<M: Fn(Box2D) -> f64>(
+        &self,
+        metric: M,
+        max_results: usize,
+        max_distance: f64,
+    ) -> Vec<usize> {
+        let mut results = Vec::new();
+        self.neighbors_metric_into(metric, max_results, max_distance, &mut results);
+        results
+    }
+
+    /// [`neighbors_metric`](Self::neighbors_metric) into a reused buffer (cleared first).
+    pub fn neighbors_metric_into<M: Fn(Box2D) -> f64>(
+        &self,
+        metric: M,
+        max_results: usize,
+        max_distance: f64,
+        results: &mut Vec<usize>,
+    ) {
+        results.clear();
+        let mut queue = BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY);
+        metric_knn::collect_neighbors(
+            self.tree_num_nodes(),
+            self.tree_num_items(),
+            self.tree_node_size(),
+            |node| self.level_bounds[upper_bound_level(&self.level_bounds, node)],
+            |pos| self.tree_index(pos),
+            max_results,
+            max_distance,
+            |pos| Some(metric(self.tree_bounds(pos))),
+            results,
+            &mut queue,
+        );
+    }
+
+    /// Visit items in nondecreasing custom-`metric` distance. See
+    /// [`Index2D::neighbors_metric_each`](crate::Index2D::neighbors_metric_each).
+    pub fn neighbors_metric_each<B, M, F>(
+        &self,
+        metric: M,
+        max_distance: f64,
+        mut visitor: F,
+    ) -> ControlFlow<B>
+    where
+        M: Fn(Box2D) -> f64,
+        F: FnMut(usize, f64) -> ControlFlow<B>,
+    {
+        let mut queue = BinaryHeap::with_capacity(DEFAULT_NEIGHBOR_QUEUE_CAPACITY);
+        metric_knn::neighbors_each(
+            self.tree_num_nodes(),
+            self.tree_num_items(),
+            self.tree_node_size(),
+            |node| self.level_bounds[upper_bound_level(&self.level_bounds, node)],
+            |pos| self.tree_index(pos),
+            max_distance,
+            |pos| Some(metric(self.tree_bounds(pos))),
+            &mut queue,
             &mut visitor,
         )
     }

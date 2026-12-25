@@ -2,7 +2,7 @@
 //!
 //! The server is artifact-first: it opens `.psindex` files at startup, caches
 //! their [`packed_spatial_index_geo::GeoArtifactDirectory`] values, and
-//! attaches fresh local file readers per request.
+//! reuses one positioned-read file handle per collection across queries.
 
 #![warn(missing_docs)]
 
@@ -14,6 +14,6 @@ mod http;
 mod query;
 
 pub use catalog::{Catalog, CollectionConfig, ServerConfig};
-pub use collection::{Collection, ServerState};
+pub use collection::{Collection, ServerState, SharedFileReader};
 pub use error::{ErrorBody, ServerError};
 pub use http::{router, router_with_cors, serve, serve_with_cors};

@@ -1,16 +1,35 @@
 use std::{
     collections::HashMap,
+    io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 
-use packed_spatial_index::{FileReader, Index2D, Index3D, RangeReader, StreamLimits};
+use packed_spatial_index::{FileReader, Index2D, Index3D, RangeReader, SliceReader, StreamLimits};
 use packed_spatial_index_geo::{
     CoordinateDims, GeoArtifactDirectory, GeoArtifactIndex, GeoArtifactManifest, PayloadPlan,
     open_geo_index,
 };
 
 use crate::{Catalog, CollectionConfig, ServerError};
+
+/// Cloneable handle to a single open [`FileReader`].
+///
+/// Positioned reads (`pread` on Unix, `seek_read` on Windows) take `&self` and
+/// do not disturb a shared file offset, so one open descriptor per collection
+/// safely serves concurrent queries without per-request `open`/`close` calls.
+#[derive(Clone)]
+pub struct SharedFileReader(Arc<FileReader>);
+
+impl RangeReader for SharedFileReader {
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.0.read_exact_at(offset, buf)
+    }
+
+    fn len(&self) -> Option<u64> {
+        self.0.len()
+    }
+}
 
 /// Shared server state.
 #[derive(Clone)]
@@ -51,6 +70,7 @@ pub struct Collection {
     title: Option<String>,
     description: Option<String>,
     artifact_path: PathBuf,
+    reader: SharedFileReader,
     directory: GeoArtifactDirectory,
     limits: StreamLimits,
     /// An in-memory owned index for queries the streaming artifact does not
@@ -70,15 +90,17 @@ impl Collection {
                 config.artifact.display()
             )));
         }
-        let reader =
-            FileReader::open(&config.artifact).map_err(|e| ServerError::io(&config.artifact, e))?;
-        let index = open_geo_index(reader)?;
+        let reader = SharedFileReader(Arc::new(
+            FileReader::open(&config.artifact).map_err(|e| ServerError::io(&config.artifact, e))?,
+        ));
+        let index = open_geo_index(reader.clone())?;
         let (directory, _reader) = index.into_directory();
         Ok(Self {
             id: config.id,
             title: config.title,
             description: config.description,
             artifact_path: config.artifact,
+            reader,
             directory,
             limits,
             join_index: OnceLock::new(),
@@ -105,11 +127,20 @@ impl Collection {
         &self.artifact_path
     }
 
-    /// Attach a fresh local file reader to the cached artifact directory.
-    pub fn open_local_index(&self) -> Result<GeoArtifactIndex<FileReader>, ServerError> {
-        let reader = FileReader::open(&self.artifact_path)
-            .map_err(|e| ServerError::io(&self.artifact_path, e))?;
-        self.attach_reader(reader)
+    /// Attach the collection's shared local file reader to the cached artifact
+    /// directory without opening a new file descriptor.
+    pub fn open_local_index(&self) -> Result<GeoArtifactIndex<SharedFileReader>, ServerError> {
+        self.attach_reader(self.reader.clone())
+    }
+
+    /// Attach a zero-byte in-memory reader to the cached artifact directory.
+    ///
+    /// Suitable for directory-only operations such as `count=estimate`, which
+    /// never read below the cached upper levels and perform no I/O.
+    pub(crate) fn open_memory_index(
+        &self,
+    ) -> Result<GeoArtifactIndex<SliceReader<&'static [u8]>>, ServerError> {
+        self.attach_reader(SliceReader::new(&[][..]))
     }
 
     /// Attach an arbitrary range reader to the cached artifact directory.

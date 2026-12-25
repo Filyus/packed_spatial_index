@@ -9,7 +9,8 @@ are recorded in git history rather than a changelog.
 The MVP is artifact-first: it does not build or convert sources, does not read
 back original source files, and does not use remote/object storage. It opens
 each configured artifact at startup, caches the parsed geo manifest and stream
-directory, then attaches a fresh local file reader per request.
+directory, then reuses a single positioned-read file handle per collection across
+concurrent requests.
 
 ## Catalog
 

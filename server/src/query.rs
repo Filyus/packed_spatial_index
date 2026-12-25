@@ -2007,7 +2007,7 @@ fn estimate_outcome(
             collection.id()
         )));
     }
-    let (estimate, stop_level) = match collection.open_local_index()? {
+    let (estimate, stop_level) = match collection.open_memory_index()? {
         GeoArtifactIndex::D2(index) => {
             let bbox = match query_2d(query_shape, collection)? {
                 GeoQuery2D::Box2D(bbox) => bbox,

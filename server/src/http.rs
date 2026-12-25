@@ -255,6 +255,11 @@ async fn search(
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
+    // `count=estimate` reads only the cached directory in memory, so skip
+    // `spawn_blocking`.
+    if params.count.as_deref() == Some("estimate") {
+        return Ok(Json(search_response(&collection, params)?));
+    }
     Ok(Json(
         query_blocking(move || search_response(&collection, params)).await?,
     ))
@@ -379,6 +384,9 @@ async fn search_post(
     let collection = state
         .collection(&id)
         .ok_or_else(|| ServerError::CollectionNotFound(id.clone()))?;
+    if body.count.as_deref() == Some("estimate") {
+        return Ok(Json(search_body_response(&collection, body)?));
+    }
     Ok(Json(
         query_blocking(move || search_body_response(&collection, body)).await?,
     ))

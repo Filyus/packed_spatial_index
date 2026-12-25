@@ -26,7 +26,7 @@ use crate::{
 /// Adapts a geo polygon query to the core [`Overlaps2D`] trait so a polygon can
 /// drive the streaming region traversal — pruning subtrees outside the polygon
 /// during the descent, instead of fetching everything in its bounding box.
-struct PolygonRegion<'a>(&'a MultiPolygon<f64>);
+pub(crate) struct PolygonRegion<'a>(pub(crate) &'a MultiPolygon<f64>);
 
 impl Overlaps2D for PolygonRegion<'_> {
     fn overlaps_box(&self, bx: Box2D) -> bool {
@@ -1719,7 +1719,9 @@ impl<R: AsyncRangeReader> GeoArtifactIndex2D<R> {
     }
 }
 
-fn ensure_polygon_query_not_empty(multi_polygon: &MultiPolygon<f64>) -> Result<(), GeoError> {
+pub(crate) fn ensure_polygon_query_not_empty(
+    multi_polygon: &MultiPolygon<f64>,
+) -> Result<(), GeoError> {
     multi_polygon
         .bounding_rect()
         .ok_or(GeoError::EmptyQueryPolygon)?;

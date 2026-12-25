@@ -836,11 +836,9 @@ impl GeoIndex2D {
 ///
 /// Built via [`IndexBuildOptions::precision`] set to
 /// [`StoragePrecision::F32`](StoragePrecision::F32) — half the box memory of
-/// [`GeoIndex2D`], at the cost of only supporting [`GeoQuery2D::Box2D`]
-/// queries: the underlying core index (`Index2DF32`) takes a plain `Box2D`,
-/// not the generic query trait a [`GeoQuery2D::Polygon`] or
-/// [`GeoQuery2D::SphericalRadius`] search needs — a permanent limitation of
-/// the f32-storage core index, not a TODO.
+/// [`GeoIndex2D`]. Supports [`GeoQuery2D::Box2D`], [`GeoQuery2D::Polygon`], and
+/// [`GeoQuery2D::SphericalRadius`] as a conservative superset (rounded-outward
+/// boxes widened back to `f64` during traversal).
 ///
 /// # Example
 ///
@@ -905,20 +903,38 @@ impl GeoIndex2DF32 {
         &self,
         query: Q,
     ) -> Result<Vec<FeatureRef>, GeoError> {
-        let GeoQuery2D::Box2D(bbox) = query.into() else {
-            return Err(GeoError::UnsupportedArtifact(
-                "f32-precision in-memory index only supports GeoQuery2D::Box2D queries; \
-                 the underlying core index takes a plain Box2D, not the generic query \
-                 trait a Polygon or SphericalRadius search needs"
-                    .to_string(),
-            ));
-        };
-        Ok(self
-            .index
-            .search(bbox)
-            .into_iter()
-            .filter_map(|id| self.features.get(id).cloned())
-            .collect())
+        let query = query.into();
+        if let GeoQuery2D::Polygon(multi_polygon) = &query {
+            crate::artifact::ensure_polygon_query_not_empty(multi_polygon)?;
+            let region = crate::artifact::PolygonRegion(multi_polygon);
+            return Ok(self
+                .index
+                .search_region(region)
+                .into_iter()
+                .filter_map(|id| self.features.get(id).cloned())
+                .collect());
+        }
+        let boxes = query.candidate_boxes_2d()?;
+        let mut features = Vec::new();
+        if boxes.len() == 1 {
+            for id in self.index.search(boxes[0]) {
+                if let Some(feature) = self.features.get(id) {
+                    features.push(feature.clone());
+                }
+            }
+        } else {
+            let mut seen = std::collections::HashSet::new();
+            for bbox in boxes {
+                for id in self.index.search(bbox) {
+                    if seen.insert(id)
+                        && let Some(feature) = self.features.get(id)
+                    {
+                        features.push(feature.clone());
+                    }
+                }
+            }
+        }
+        Ok(features)
     }
 
     /// Up to `max_results` nearest features to `point`, planar Euclidean
@@ -1170,10 +1186,9 @@ impl GeoIndex3D {
 ///
 /// Built via [`IndexBuildOptions::precision`] set to
 /// [`StoragePrecision::F32`](StoragePrecision::F32) — half the box memory of
-/// [`GeoIndex3D`], at the cost of only supporting [`GeoQuery3D::Box3D`]
-/// queries: the underlying core index (`Index3DF32`) takes a plain `Box3D`,
-/// not the generic query trait a non-box query needs — a permanent
-/// limitation of the f32-storage core index, not a TODO.
+/// [`GeoIndex3D`]. Supports both [`GeoQuery3D::Box3D`] and
+/// [`GeoQuery3D::Frustum3D`] as a conservative superset (rounded-outward boxes
+/// widened back to `f64` during traversal).
 ///
 /// # Example
 ///
@@ -1211,8 +1226,8 @@ pub struct GeoIndex3DF32 {
 impl GeoIndex3DF32 {
     /// Search and return source feature references.
     ///
-    /// Only [`GeoQuery3D::Box3D`] is supported; a [`GeoQuery3D::Frustum3D`]
-    /// query returns [`GeoError::UnsupportedArtifact`].
+    /// Supports both [`GeoQuery3D::Box3D`] and [`GeoQuery3D::Frustum3D`] as a
+    /// conservative superset.
     ///
     /// # Example
     ///
@@ -1242,17 +1257,11 @@ impl GeoIndex3DF32 {
         &self,
         query: Q,
     ) -> Result<Vec<FeatureRef>, GeoError> {
-        let GeoQuery3D::Box3D(bbox) = query.into() else {
-            return Err(GeoError::UnsupportedArtifact(
-                "f32-precision in-memory index only supports GeoQuery3D::Box3D queries; \
-                 the underlying core index takes a plain Box3D, not the generic query \
-                 trait a Frustum3D search needs"
-                    .to_string(),
-            ));
+        let ids = match query.into() {
+            GeoQuery3D::Box3D(bbox) => self.index.search(bbox),
+            GeoQuery3D::Frustum3D(frustum) => self.index.search_region(frustum),
         };
-        Ok(self
-            .index
-            .search(bbox)
+        Ok(ids
             .into_iter()
             .filter_map(|id| self.features.get(id).cloned())
             .collect())
@@ -1561,10 +1570,15 @@ mod tests {
     }
 
     #[test]
-    fn f32_2d_index_rejects_non_box_query() {
+    fn f32_2d_index_supports_polygon_and_radius_queries() {
         let opts = IndexBuildOptions {
             precision: StoragePrecision::F32,
             ..IndexBuildOptions::default()
+        };
+        let GeoIndex::D2(f64_index) =
+            GeoIndex::from_scan(&scan_2d(), &IndexBuildOptions::default()).unwrap()
+        else {
+            panic!("expected GeoIndex::D2");
         };
         let GeoIndex::D2F32(index) = GeoIndex::from_scan(&scan_2d(), &opts).unwrap() else {
             panic!("expected GeoIndex::D2F32");
@@ -1579,8 +1593,23 @@ mod tests {
             ]),
             vec![],
         ));
-        let err = index.search_feature_refs(polygon).unwrap_err();
-        assert!(matches!(err, GeoError::UnsupportedArtifact(_)));
+        let poly_refs = index.search_feature_refs(polygon).unwrap();
+        assert!(!poly_refs.is_empty());
+
+        let radius = GeoQuery2D::spherical_radius(0.0, 0.0, 200_000.0);
+        let f64_rows: std::collections::HashSet<u64> = f64_index
+            .search_feature_refs(radius.clone())
+            .unwrap()
+            .into_iter()
+            .map(|f| f.row_number)
+            .collect();
+        let f32_rows: std::collections::HashSet<u64> = index
+            .search_feature_refs(radius)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.row_number)
+            .collect();
+        assert!(f64_rows.is_subset(&f32_rows));
     }
 
     #[test]
@@ -1650,12 +1679,17 @@ mod tests {
     }
 
     #[test]
-    fn f32_3d_index_rejects_frustum_query() {
+    fn f32_3d_index_supports_frustum_query() {
         use packed_spatial_index::Frustum3D;
 
         let opts = IndexBuildOptions {
             precision: StoragePrecision::F32,
             ..IndexBuildOptions::default()
+        };
+        let GeoIndex::D3(f64_index) =
+            GeoIndex::from_scan(&scan_3d(), &IndexBuildOptions::default()).unwrap()
+        else {
+            panic!("expected GeoIndex::D3");
         };
         let GeoIndex::D3F32(index) = GeoIndex::from_scan(&scan_3d(), &opts).unwrap() else {
             panic!("expected GeoIndex::D3F32");
@@ -1668,8 +1702,19 @@ mod tests {
             [0.0, 0.0, 1.0, 1.0],
             [0.0, 0.0, -1.0, 1.0],
         ]);
-        let err = index.search_feature_refs(frustum).unwrap_err();
-        assert!(matches!(err, GeoError::UnsupportedArtifact(_)));
+        let f64_rows: std::collections::HashSet<u64> = f64_index
+            .search_feature_refs(frustum)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.row_number)
+            .collect();
+        let f32_rows: std::collections::HashSet<u64> = index
+            .search_feature_refs(frustum)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.row_number)
+            .collect();
+        assert!(f64_rows.is_subset(&f32_rows));
     }
 
     #[test]

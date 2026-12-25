@@ -9,6 +9,10 @@ All notable changes to `packed_spatial_index_geo` are documented here.
 - Added `extent()` to `GeoArtifactIndex2D` and `GeoArtifactIndex3D`. It returns
   the bounding box enclosing the indexed entries from the cached directory, or `None` for
   an empty index, and performs no I/O.
+- `GeoIndex2DF32::search_feature_refs` now accepts `GeoQuery2D::Polygon` and
+  `GeoQuery2D::SphericalRadius`, and `GeoIndex3DF32::search_feature_refs`
+  accepts `GeoQuery3D::Frustum3D`, using core `search_region` as a conservative
+  superset.
 
 ## [0.34.3](https://github.com/Filyus/packed_spatial_index/compare/psi-geo-v0.34.2...psi-geo-v0.34.3) - 2026-12-04
 

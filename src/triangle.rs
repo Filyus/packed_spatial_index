@@ -679,7 +679,7 @@ fn triangle_hit_at_depth(
         }
     };
     let t = depth / dz;
-    (t.is_finite() && (min_t..=max_t).contains(&t)).then(|| (t, [v / det, w / det], det > 0.0))
+    (t.is_finite() && (min_t..=max_t).contains(&t)).then_some((t, [v / det, w / det], det > 0.0))
 }
 
 fn closest_f64(o: [f64; 3], d: [f64; 3], max_t: f64, tris: &[Triangle3D]) -> Option<TriangleHit> {

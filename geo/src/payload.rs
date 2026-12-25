@@ -267,153 +267,6 @@ fn decode_u16_option(bytes: [u8; 2]) -> Option<u16> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn feature_json_body_detects_prefix_structurally() {
-        let json = br#"{"type":"Feature"}"#;
-        assert_eq!(feature_json_body(json), json);
-
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&123u64.to_le_bytes());
-        payload.extend_from_slice(&u32::MAX.to_le_bytes());
-        payload.extend_from_slice(&u32::MAX.to_le_bytes());
-        payload.extend_from_slice(&u16::MAX.to_le_bytes());
-        payload.extend_from_slice(&0u16.to_le_bytes());
-        payload.extend_from_slice(&0u32.to_le_bytes());
-        payload.extend_from_slice(json);
-
-        assert_eq!(payload[0], b'{');
-        assert_eq!(
-            decode_feature_ref_payload(&payload).unwrap().row_number,
-            123
-        );
-        assert_eq!(feature_json_body(&payload), json);
-    }
-
-    /// No producer in this crate writes a non-object `feature_ref`, but
-    /// indexing a `Value` by name panics on one, and aborting the process is
-    /// not how this crate reports a malformed payload.
-    #[cfg(feature = "_source")]
-    #[test]
-    fn stamping_a_part_rejects_a_non_object_feature_ref() {
-        let plan = PayloadPlan::FeatureJson {
-            properties: PropertyProjection::None,
-        };
-        for body in [
-            br#"{"type":"Feature","feature_ref":7}"#.as_slice(),
-            br#"{"type":"Feature","feature_ref":"row-7"}"#.as_slice(),
-            br#"{"type":"Feature","feature_ref":[]}"#.as_slice(),
-        ] {
-            let mut payload = body.to_vec();
-            let err = stamp_payload_part(&plan, &mut payload, 1).unwrap_err();
-            assert!(
-                matches!(&err, GeoError::PayloadDecode(message) if message.contains("feature_ref")),
-                "{err}"
-            );
-        }
-
-        // `null` is the one non-object serde_json would have accepted, by
-        // promoting it to an object. A payload whose feature ref is null is
-        // just as malformed as the others, so it is refused too.
-        let mut payload = br#"{"type":"Feature","feature_ref":null}"#.to_vec();
-        assert!(stamp_payload_part(&plan, &mut payload, 1).is_err());
-    }
-
-    /// Only GeoJSON sources supply a feature id; Parquet and FlatGeobuf never
-    /// do. An `"id": ""` written for those would be indistinguishable from a
-    /// source id that really is the empty string.
-    #[cfg(feature = "_source")]
-    #[test]
-    fn a_feature_without_a_source_id_carries_no_id_member() {
-        let geometry =
-            RawValue::from_string(r#"{"type":"Point","coordinates":[1.0,2.0]}"#.to_string())
-                .unwrap();
-        let stored = |feature: &FeatureRef| -> serde_json::Value {
-            let payload = feature_json_from_raw_parts(feature, &geometry, None).unwrap();
-            serde_json::from_slice(feature_json_body(&payload)).unwrap()
-        };
-
-        let anonymous = stored(&FeatureRef::row_number(7));
-        assert!(anonymous.get("id").is_none(), "{anonymous}");
-
-        let mut named = FeatureRef::row_number(7);
-        named.feature_id = Some("west".to_string());
-        assert_eq!(stored(&named)["id"], "west");
-    }
-
-    /// The JSON `feature_ref` re-encodes the fixed record the payload already
-    /// carries in front of it. The id is the only field that record has no
-    /// room for, so without one the member is pure duplication.
-    #[cfg(feature = "_source")]
-    #[test]
-    fn the_json_feature_ref_is_written_only_to_carry_an_id() {
-        let geometry =
-            RawValue::from_string(r#"{"type":"Point","coordinates":[1.0,2.0]}"#.to_string())
-                .unwrap();
-        let stored = |feature: &FeatureRef| -> (Vec<u8>, serde_json::Value) {
-            let payload = feature_json_from_raw_parts(feature, &geometry, None).unwrap();
-            let body = serde_json::from_slice(feature_json_body(&payload)).unwrap();
-            (payload, body)
-        };
-
-        let (payload, anonymous) = stored(&FeatureRef::row_number(7));
-        assert!(anonymous.get("feature_ref").is_none(), "{anonymous}");
-        // Nothing is lost: the fixed record in front of the JSON says the same.
-        assert_eq!(decode_feature_ref_payload(&payload).unwrap().row_number, 7);
-
-        let mut named = FeatureRef::row_number(7);
-        named.feature_id = Some("west".to_string());
-        let (_, named) = stored(&named);
-        assert_eq!(named["feature_ref"]["feature_id"], "west");
-    }
-
-    /// Stamping a split part must still work on a payload whose only feature
-    /// ref is the fixed record — that is now the common shape, not a defect.
-    #[cfg(feature = "_source")]
-    #[test]
-    fn stamping_a_part_uses_the_fixed_record_when_the_member_is_gone() {
-        let plan = PayloadPlan::FeatureJson {
-            properties: PropertyProjection::None,
-        };
-        let geometry =
-            RawValue::from_string(r#"{"type":"Point","coordinates":[1.0,2.0]}"#.to_string())
-                .unwrap();
-        let mut payload =
-            feature_json_from_raw_parts(&FeatureRef::row_number(7), &geometry, None).unwrap();
-        let before = payload.clone();
-
-        stamp_payload_part(&plan, &mut payload, 3).unwrap();
-
-        assert_eq!(decode_feature_ref_payload(&payload).unwrap().part, Some(3));
-        // Only the record changed; the JSON body was left byte-for-byte alone.
-        assert_eq!(feature_json_body(&payload), feature_json_body(&before));
-
-        // A payload with neither a record nor a member is still a defect.
-        let mut orphan = br#"{"type":"Feature"}"#.to_vec();
-        assert!(stamp_payload_part(&plan, &mut orphan, 1).is_err());
-    }
-
-    #[cfg(feature = "parquet")]
-    #[test]
-    fn the_parquet_serializer_omits_the_id_the_same_way() {
-        let geometry = serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]});
-        let stored = |feature: &FeatureRef| -> serde_json::Value {
-            let payload = feature_json_from_parts(feature, geometry.clone(), None).unwrap();
-            serde_json::from_slice(feature_json_body(&payload)).unwrap()
-        };
-
-        let anonymous = stored(&FeatureRef::row_in_group(7, 0, 7));
-        assert!(anonymous.get("id").is_none(), "{anonymous}");
-
-        let mut named = FeatureRef::row_in_group(7, 0, 7);
-        named.feature_id = Some("west".to_string());
-        assert_eq!(stored(&named)["id"], "west");
-    }
-}
-
 #[cfg(feature = "_source")]
 pub(crate) fn unique_feature_count(features: &[FeatureRef]) -> usize {
     features
@@ -579,4 +432,151 @@ pub enum PayloadPlan {
         /// Property projection.
         properties: PropertyProjection,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feature_json_body_detects_prefix_structurally() {
+        let json = br#"{"type":"Feature"}"#;
+        assert_eq!(feature_json_body(json), json);
+
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&123u64.to_le_bytes());
+        payload.extend_from_slice(&u32::MAX.to_le_bytes());
+        payload.extend_from_slice(&u32::MAX.to_le_bytes());
+        payload.extend_from_slice(&u16::MAX.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(json);
+
+        assert_eq!(payload[0], b'{');
+        assert_eq!(
+            decode_feature_ref_payload(&payload).unwrap().row_number,
+            123
+        );
+        assert_eq!(feature_json_body(&payload), json);
+    }
+
+    /// No producer in this crate writes a non-object `feature_ref`, but
+    /// indexing a `Value` by name panics on one, and aborting the process is
+    /// not how this crate reports a malformed payload.
+    #[cfg(feature = "_source")]
+    #[test]
+    fn stamping_a_part_rejects_a_non_object_feature_ref() {
+        let plan = PayloadPlan::FeatureJson {
+            properties: PropertyProjection::None,
+        };
+        for body in [
+            br#"{"type":"Feature","feature_ref":7}"#.as_slice(),
+            br#"{"type":"Feature","feature_ref":"row-7"}"#.as_slice(),
+            br#"{"type":"Feature","feature_ref":[]}"#.as_slice(),
+        ] {
+            let mut payload = body.to_vec();
+            let err = stamp_payload_part(&plan, &mut payload, 1).unwrap_err();
+            assert!(
+                matches!(&err, GeoError::PayloadDecode(message) if message.contains("feature_ref")),
+                "{err}"
+            );
+        }
+
+        // `null` is the one non-object serde_json would have accepted, by
+        // promoting it to an object. A payload whose feature ref is null is
+        // just as malformed as the others, so it is refused too.
+        let mut payload = br#"{"type":"Feature","feature_ref":null}"#.to_vec();
+        assert!(stamp_payload_part(&plan, &mut payload, 1).is_err());
+    }
+
+    /// Only GeoJSON sources supply a feature id; Parquet and FlatGeobuf never
+    /// do. An `"id": ""` written for those would be indistinguishable from a
+    /// source id that really is the empty string.
+    #[cfg(feature = "_source")]
+    #[test]
+    fn a_feature_without_a_source_id_carries_no_id_member() {
+        let geometry =
+            RawValue::from_string(r#"{"type":"Point","coordinates":[1.0,2.0]}"#.to_string())
+                .unwrap();
+        let stored = |feature: &FeatureRef| -> serde_json::Value {
+            let payload = feature_json_from_raw_parts(feature, &geometry, None).unwrap();
+            serde_json::from_slice(feature_json_body(&payload)).unwrap()
+        };
+
+        let anonymous = stored(&FeatureRef::row_number(7));
+        assert!(anonymous.get("id").is_none(), "{anonymous}");
+
+        let mut named = FeatureRef::row_number(7);
+        named.feature_id = Some("west".to_string());
+        assert_eq!(stored(&named)["id"], "west");
+    }
+
+    /// The JSON `feature_ref` re-encodes the fixed record the payload already
+    /// carries in front of it. The id is the only field that record has no
+    /// room for, so without one the member is pure duplication.
+    #[cfg(feature = "_source")]
+    #[test]
+    fn the_json_feature_ref_is_written_only_to_carry_an_id() {
+        let geometry =
+            RawValue::from_string(r#"{"type":"Point","coordinates":[1.0,2.0]}"#.to_string())
+                .unwrap();
+        let stored = |feature: &FeatureRef| -> (Vec<u8>, serde_json::Value) {
+            let payload = feature_json_from_raw_parts(feature, &geometry, None).unwrap();
+            let body = serde_json::from_slice(feature_json_body(&payload)).unwrap();
+            (payload, body)
+        };
+
+        let (payload, anonymous) = stored(&FeatureRef::row_number(7));
+        assert!(anonymous.get("feature_ref").is_none(), "{anonymous}");
+        // Nothing is lost: the fixed record in front of the JSON says the same.
+        assert_eq!(decode_feature_ref_payload(&payload).unwrap().row_number, 7);
+
+        let mut named = FeatureRef::row_number(7);
+        named.feature_id = Some("west".to_string());
+        let (_, named) = stored(&named);
+        assert_eq!(named["feature_ref"]["feature_id"], "west");
+    }
+
+    /// Stamping a split part must still work on a payload whose only feature
+    /// ref is the fixed record — that is now the common shape, not a defect.
+    #[cfg(feature = "_source")]
+    #[test]
+    fn stamping_a_part_uses_the_fixed_record_when_the_member_is_gone() {
+        let plan = PayloadPlan::FeatureJson {
+            properties: PropertyProjection::None,
+        };
+        let geometry =
+            RawValue::from_string(r#"{"type":"Point","coordinates":[1.0,2.0]}"#.to_string())
+                .unwrap();
+        let mut payload =
+            feature_json_from_raw_parts(&FeatureRef::row_number(7), &geometry, None).unwrap();
+        let before = payload.clone();
+
+        stamp_payload_part(&plan, &mut payload, 3).unwrap();
+
+        assert_eq!(decode_feature_ref_payload(&payload).unwrap().part, Some(3));
+        // Only the record changed; the JSON body was left byte-for-byte alone.
+        assert_eq!(feature_json_body(&payload), feature_json_body(&before));
+
+        // A payload with neither a record nor a member is still a defect.
+        let mut orphan = br#"{"type":"Feature"}"#.to_vec();
+        assert!(stamp_payload_part(&plan, &mut orphan, 1).is_err());
+    }
+
+    #[cfg(feature = "parquet")]
+    #[test]
+    fn the_parquet_serializer_omits_the_id_the_same_way() {
+        let geometry = serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]});
+        let stored = |feature: &FeatureRef| -> serde_json::Value {
+            let payload = feature_json_from_parts(feature, geometry.clone(), None).unwrap();
+            serde_json::from_slice(feature_json_body(&payload)).unwrap()
+        };
+
+        let anonymous = stored(&FeatureRef::row_in_group(7, 0, 7));
+        assert!(anonymous.get("id").is_none(), "{anonymous}");
+
+        let mut named = FeatureRef::row_in_group(7, 0, 7);
+        named.feature_id = Some("west".to_string());
+        assert_eq!(stored(&named)["id"], "west");
+    }
 }

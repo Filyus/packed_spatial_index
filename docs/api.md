@@ -34,7 +34,7 @@ unspecified unless you asked for one with `search_ordered`.
 | Distance join (ε-join) | [`join_within`][join_within], [`join_within_each`][join_within_each], [`pairs_within`][pairs_within], [`pairs_within_each`][pairs_within_each], [`anti_join_within`][anti_join_within], [`pairs_within_components`][pairs_within_components] |
 | Closest pair | [`closest_pair`][closest_pair] within one index, [`closest_pair_to`][closest_pair_to] between two — the single nearest pair, with no `max_distance` to guess |
 | *k* closest pairs | [`closest_pairs`][closest_pairs], [`closest_pairs_within`][closest_pairs_within] within one index, [`closest_pairs_to`][closest_pairs_to], [`closest_pairs_to_within`][closest_pairs_to_within] between two — the *k* nearest pairs, nearest first, ties by item ids |
-| Extent / exact | [`extent`][extent], and [`search_exact`][search_exact] / [`neighbors_exact`][neighbors_exact] on the `f32` indexes |
+| Extent / exact | [`extent`][extent] (also on `StreamIndex*`, and `extent_2d` / `extent_3d` on `StreamDirectory`), and [`search_exact`][search_exact] / [`neighbors_exact`][neighbors_exact] on the `f32` indexes |
 
 The range / overlap methods accept `Box2D` / `Box3D` queries and borrowed
 region geometry such as `Triangle2D`, `ConvexPolygon2D`, and `Frustum3D`. On the

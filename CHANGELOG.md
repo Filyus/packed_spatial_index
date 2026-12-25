@@ -8,15 +8,25 @@ All notable changes to this crate are documented here.
 
 - `extent()` is now available on all streaming index types with any reader,
   including async-only readers. It still performs no I/O.
-- Added `read_tree_container` to load only the `TREE` (and optional `AGGR`)
-  chunks from a `RangeReader` into a standalone container, skipping large
-  payload sections when constructing an owned index.
+- Added `read_tree_container` and `read_tree_container_async` to load only the
+  `TREE` (and optional `AGGR`) chunks from a `RangeReader` / `AsyncRangeReader`
+  into a standalone container, skipping large payload sections when constructing
+  an owned index.
+- Added `extent_2d()` and `extent_3d()` to `StreamDirectory` for read-free
+  cached root bounds without reattaching a reader.
 
 ### Server
 
 - Exact 2D searches move decoded records into the requested page without
   cloning WKB or GeoJSON payloads. Feature results are sorted only once.
+
 ### Search
+
+- Added `search_pick`, `search_pick_into`, `search_pick_with`, and
+  `search_pick_each` to `SimdIndex3D` and `SimdIndex3DView`, and
+  `neighbors_metric`, `neighbors_metric_into`, and `neighbors_metric_each` to
+  `SimdIndex2D`, `SimdIndex2DView`, `SimdIndex3D`, and `SimdIndex3DView`,
+  matching the scalar `f64` frontends.
 
 - Raycasts preserve nonzero directions whose reciprocals overflow, including
   when a ray starts on a box face. SIMD views honor a zero cutoff in closest-hit

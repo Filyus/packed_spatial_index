@@ -289,6 +289,15 @@ queries such as convex polygons and frustums, use the following pairs.
 | Visit payloads | `search_payloads_region_each` | `visit_payloads_region_async` |
 | Visit prefixes | `search_payload_prefixes_region_each` | `visit_payload_prefixes_region_async` |
 | Fetch selected bodies by leaf rank | `payloads_at_ranks_each` | `visit_payloads_at_ranks_async` |
+| Load tree-only container (skip payload) | `read_tree_container` | `read_tree_container_async` |
+
+Every `StreamIndex*` also provides `extent()` (returning `Option<Box2D>` or
+`Option<Box3D>`) with no I/O for both sync and async readers; `StreamDirectory`
+exposes the same cached bounds as `extent_2d()` and `extent_3d()` without
+reattaching a reader. Use `read_tree_container` / `read_tree_container_async`
+to pull only the `TREE` (and optional `AGGR`) chunks from a large artifact into
+a standalone buffer that loads straight into `Index2D::from_bytes` or
+`Index3D::from_bytes` without fetching payload sections.
 
 To test for any hit, break on the first id. The async method takes the same
 synchronous callback. Await the traversal itself.

@@ -140,6 +140,7 @@ reattach fresh range readers without rereading the container directory or
 | --- | --- |
 | Open artifact | [`open_geo_index`][open_geo_index], [`open_geo_index_async`][open_geo_index_async] (`async` feature) |
 | Cache and reattach metadata | [`GeoArtifactDirectory`][GeoArtifactDirectory], [`into_directory`][into_directory] / [`from_directory`][from_directory] |
+| Cached root extent | `GeoArtifactIndex2D::extent`, `GeoArtifactIndex3D::extent`, `GeoArtifactDirectory::extent_2d` / `extent_3d` (no I/O) |
 | Entry-id search | [`search_entry_ids`][artifact_search_entry_ids] |
 | Count matches without materializing | [`count_entries`][artifact_count_entries], `count_entries_async` (`async` feature) |
 | Estimate before querying | `estimate_entries`, `estimate_entries_async` (`async` feature) — a bracket from node boxes, read-free at or above `directory_floor` |

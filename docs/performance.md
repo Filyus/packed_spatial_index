@@ -20,11 +20,13 @@ The benchmarks below compare against these crate versions:
 
 - [`static_aabb2d_index`](https://crates.io/crates/static_aabb2d_index) `2.1.0` by
   Jedidiah McCready — a Rust Flatbush port (build and search).
-- [FlatGeobuf](https://flatgeobuf.org/) (`flatgeobuf` `6.0.1`) by Pirmin Kalberer
+- [FlatGeobuf](https://flatgeobuf.org/) (`flatgeobuf` `7.2.0`) by Pirmin Kalberer
   and Björn Harrtell — a Flatbush-inspired geospatial format (build, search,
   persistence).
-- [`bvh`](https://crates.io/crates/bvh) `0.12.0` — used in the closest-hit raycast
-  comparison.
+- [`geo-index`](https://crates.io/crates/geo-index) `0.4.0` by Kyle Barron — a
+  Rust port of Flatbush over a flat byte buffer (build and collecting search).
+- [`bvh`](https://crates.io/crates/bvh) `0.13.0` with its `simd` feature — used in
+  the raycast comparison.
 - [`fast_hilbert`](https://crates.io/crates/fast_hilbert) `2.1.0` by Stephan Hügel — a
   popular standalone Hilbert curve encoder (encode throughput).
 
@@ -85,66 +87,79 @@ interleaved, 15 rounds, as the median per-round time relative to
 `static_aabb2d_index` (1.00), averaged over two or three runs per machine.
 Runs of one machine agree within 0.07 and mostly within 0.02. The machines:
 a cloud Xeon VM (Emerald Rapids, family 6 model 207), a Zen 3 (EPYC 7763), a
-Zen 4 (EPYC 9V74) with AVX-512 exposed, the same Zen 4 in VMs that hide it and
-a Neoverse N2. The last four are GitHub-hosted runners.
+Zen 4 (EPYC 9V74) with AVX-512 exposed, the same Zen 4 in VMs that hide it,
+a Neoverse N2 and the Zen 5 laptop. The middle four are GitHub-hosted runners.
+
+The Zen 5 column was measured with the versions listed under
+[Baselines](#baselines), in three runs. The other columns predate `geo-index`
+in this benchmark and used `flatgeobuf` 6.1.0 and `bvh` 0.12.0. On the laptop
+the old and new versions of those two time the same: FlatGeobuf's absolute time
+moved by up to 8% between the two binaries and `bvh`'s by up to 2%, while this
+crate's unchanged rows moved by up to 9%.
 
 **Search batch** (collect every hit). The reference is `static_aabb2d_index`'s
 `query_with_stack`, its collecting call, which returns a fresh `Vec` per query;
-FlatGeobuf's `PackedRTree::search` does the same. This crate's rows are
+FlatGeobuf's `PackedRTree::search` and `geo-index`'s `search` do the same. This
+crate's rows are
 `search_with`, which reuses a workspace. Driving `static_aabb2d_index`'s
 `visit_query_with_stack` into a reused `Vec` instead costs it 0.77–0.95 of
 the reference, so a caller who reuses buffers there narrows the gap by that
 much.
 
-| Windows | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 |
-|---|---|---:|---:|---:|---:|---:|
-| small | FlatGeobuf | 1.15 | 1.18 | 1.22 | 1.22 | 1.08 |
-| small | `Index2D` | 0.67 | 0.58 | 0.56 | 0.55 | 0.70 |
-| small | `SimdIndex2D` | 0.51 | 0.48 | 0.38 | 0.47 | 0.68 |
-| mid | FlatGeobuf | 1.00 | 0.99 | 1.07 | 1.07 | 0.98 |
-| mid | `Index2D` | 0.59 | 0.54 | 0.54 | 0.54 | 0.69 |
-| mid | `SimdIndex2D` | 0.40 | 0.48 | 0.34 | 0.49 | 0.72 |
-| large | FlatGeobuf | 1.12 | 0.97 | 1.17 | 1.17 | 0.92 |
-| large | `Index2D` | 0.34 | 0.30 | 0.33 | 0.33 | 0.39 |
-| large | `SimdIndex2D` | 0.28 | 0.27 | 0.25 | 0.30 | 0.44 |
+| Windows | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 | Zen 5 laptop |
+|---|---|---:|---:|---:|---:|---:|---:|
+| small | FlatGeobuf | 1.15 | 1.18 | 1.22 | 1.22 | 1.08 | 1.24 |
+| small | `geo-index` | - | - | - | - | - | 1.26 |
+| small | `Index2D` | 0.67 | 0.58 | 0.56 | 0.55 | 0.70 | 0.62 |
+| small | `SimdIndex2D` | 0.51 | 0.48 | 0.38 | 0.47 | 0.68 | 0.33 |
+| mid | FlatGeobuf | 1.00 | 0.99 | 1.07 | 1.07 | 0.98 | 1.09 |
+| mid | `geo-index` | - | - | - | - | - | 1.05 |
+| mid | `Index2D` | 0.59 | 0.54 | 0.54 | 0.54 | 0.69 | 0.56 |
+| mid | `SimdIndex2D` | 0.40 | 0.48 | 0.34 | 0.49 | 0.72 | 0.28 |
+| large | FlatGeobuf | 1.12 | 0.97 | 1.17 | 1.17 | 0.92 | 1.26 |
+| large | `geo-index` | - | - | - | - | - | 1.15 |
+| large | `Index2D` | 0.34 | 0.30 | 0.33 | 0.33 | 0.39 | 0.37 |
+| large | `SimdIndex2D` | 0.28 | 0.27 | 0.25 | 0.30 | 0.44 | 0.22 |
 
 So scalar `Index2D` collects 1.4–1.8× faster than `static_aabb2d_index` on
 small windows, 1.4–1.9× on mid ones and 2.6–3.3× on large ones. The lead grows
 with the output because the collect paths fold a node's child tests into a
 bitmask and branch once per hit (see
 [Branch-free node tests](#branch-free-node-tests)), while the baseline branches
-once per child. FlatGeobuf's search sits within 0.92–1.22 of the baseline.
+once per child. FlatGeobuf's search sits within 0.92–1.26 of the baseline and
+`geo-index`'s within 1.05–1.26 on the laptop.
 
 **Full traversal with a callback** (`visit`). The reference is
 `static_aabb2d_index`'s `visit_query_with_stack` with a unit visitor, which
 skips its break test; this crate's `visit` gets a closure returning
-`ControlFlow::Continue`. FlatGeobuf's `PackedRTree` has no callback query.
+`ControlFlow::Continue`. FlatGeobuf's `PackedRTree` and `geo-index` have no
+callback query, so neither has a row here or under early exit.
 
-| Windows | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 |
-|---|---|---:|---:|---:|---:|---:|
-| small | `Index2D` | 0.83 | 0.76 | 0.69 | 0.68 | 0.88 |
-| small | `SimdIndex2D` | 0.72 | 0.68 | 0.62 | 0.62 | 0.98 |
-| mid | `Index2D` | 0.72 | 0.66 | 0.60 | 0.60 | 0.80 |
-| mid | `SimdIndex2D` | 0.87 | 0.69 | 0.64 | 0.66 | 0.96 |
-| large | `Index2D` | 0.43 | 0.40 | 0.40 | 0.40 | 0.44 |
-| large | `SimdIndex2D` | 0.51 | 0.42 | 0.42 | 0.43 | 0.54 |
+| Windows | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 | Zen 5 laptop |
+|---|---|---:|---:|---:|---:|---:|---:|
+| small | `Index2D` | 0.83 | 0.76 | 0.69 | 0.68 | 0.88 | 0.78 |
+| small | `SimdIndex2D` | 0.72 | 0.68 | 0.62 | 0.62 | 0.98 | 0.67 |
+| mid | `Index2D` | 0.72 | 0.66 | 0.60 | 0.60 | 0.80 | 0.71 |
+| mid | `SimdIndex2D` | 0.87 | 0.69 | 0.64 | 0.66 | 0.96 | 0.69 |
+| large | `Index2D` | 0.43 | 0.40 | 0.40 | 0.40 | 0.44 | 0.49 |
+| large | `SimdIndex2D` | 0.51 | 0.42 | 0.42 | 0.43 | 0.54 | 0.44 |
 
 `visit` leads by less than collecting does on small windows (1.1–1.5×) and by
-2.3–2.5× on large ones, where a covered subtree reaches the callback as a whole
+2.0–2.5× on large ones, where a covered subtree reaches the callback as a whole
 leaf range without per-item tests.
 
 **Early exit** (`first`; `any` runs the same traversal and lands within 0.02 of
 it). The reference is `visit_query_with_stack` with a visitor that breaks on
 the first hit.
 
-| Windows | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 |
-|---|---|---:|---:|---:|---:|---:|
-| small | `Index2D` | 0.66 | 0.71 | 0.67 | 0.66 | 0.67 |
-| small | `SimdIndex2D` | 0.92 | 0.78 | 0.74 | 0.71 | 1.07 |
-| mid | `Index2D` | 0.64 | 0.70 | 0.65 | 0.65 | 0.68 |
-| mid | `SimdIndex2D` | 0.88 | 0.94 | 0.86 | 0.85 | 1.36 |
-| large | `Index2D` | 0.65 | 0.72 | 0.69 | 0.69 | 0.75 |
-| large | `SimdIndex2D` | 0.99 | 1.06 | 1.12 | 1.04 | 1.67 |
+| Windows | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 | Zen 5 laptop |
+|---|---|---:|---:|---:|---:|---:|---:|
+| small | `Index2D` | 0.66 | 0.71 | 0.67 | 0.66 | 0.67 | 0.72 |
+| small | `SimdIndex2D` | 0.92 | 0.78 | 0.74 | 0.71 | 1.07 | 0.79 |
+| mid | `Index2D` | 0.64 | 0.70 | 0.65 | 0.65 | 0.68 | 0.69 |
+| mid | `SimdIndex2D` | 0.88 | 0.94 | 0.86 | 0.85 | 1.36 | 0.90 |
+| large | `Index2D` | 0.65 | 0.72 | 0.69 | 0.69 | 0.75 | 0.75 |
+| large | `SimdIndex2D` | 0.99 | 1.06 | 1.12 | 1.04 | 1.67 | 1.13 |
 
 `Index2D::first` takes 0.64–0.75 of the baseline's time on every window class
 and machine. Until 0.33 it lost on large windows (1.22–1.35) and was level on
@@ -153,35 +168,34 @@ the baseline also tests them all but descends into the partial tail node of
 each level. The descent that replaced it stops testing at the first
 overlapping child (see [Early exit: which descent](#early-exit-which-descent)).
 The `Index2D` rows are from that change's runs (the Xeon three, the Zen 3 three,
-the Zen 4 one with AVX-512 exposed and two without, the N2 two). The
+the Zen 4 one with AVX-512 exposed and two without, the N2 two; the Zen 5
+column is newer). The
 `SimdIndex2D` rows are from the runs above: its early exit is a separate
 traversal the change did not touch. It lands at
-0.99–1.12 of the baseline on large windows on x86 and is slower on the N2
+0.99–1.13 of the baseline on large windows on x86 and is slower on the N2
 (1.36 mid, 1.67 large), where its NEON path has no movemask.
 
 Build and persistence were measured with Criterion (`flatgeobuf2d_bench`) on
 the Zen 5 laptop, with persistence on the canonical byte format for the same
 100,000 boxes:
 
-| Benchmark | FlatGeobuf | `static_aabb2d_index` | `Index2D` | `SimdIndex2D` |
-| --- | ---: | ---: | ---: | ---: |
-| Full build | 46.82 ms | 6.31 ms | 2.23 ms serial / 1.73 ms parallel | - |
-| Serialize built tree (fresh buffer) | - | - | 399.11 us | 613.21 us |
-| Serialize built tree (reused buffer) | 131.28 us | - | 68.02 us | 160.86 us |
-| Load owned tree | 646.49 us | - | 372.24 us | 554.75 us |
-| Load zero-copy view | - | - | 34.96 us | n/a |
+| Benchmark | FlatGeobuf | `static_aabb2d_index` | `geo-index` | `Index2D` | `SimdIndex2D` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full build | 7.19 ms | 8.89 ms | 6.88 ms | 3.05 ms serial / 2.35 ms parallel | - |
+| Serialize built tree (fresh buffer) | - | - | - | 548.8 us | 769.1 us |
+| Serialize built tree (reused buffer) | 187.7 us | - | - | 83.0 us | 157.7 us |
+| Load owned tree | 954.6 us | - | - | 978.1 us | 629.1 us |
+| Load zero-copy view | - | - | - | 54.3 us | n/a |
 
-`SimdIndex2D` searches faster than `Index2D` but **serializes and loads slower**
-(roughly 1.5–2.4× in a clean re-measure) — expected, not noise. The on-disk
-format is AoS (one canonical format shared by both, so the bytes are
-interchangeable). `Index2D` stores AoS too, so `to_bytes` is close to a memcpy
-and `from_bytes` close to zero-copy; `SimdIndex2D` stores SoA (separate min/max
-columns, what makes its queries fast), so it gathers SoA→AoS to serialize and
-scatters AoS→SoA to load. The `reused buffer` row isolates this best:
-`Index2D` 68.02 us (≈memcpy) vs `SimdIndex2D` 160.86 us (the transpose). So
-`SimdIndex2D` pays at serialize/load to win at query time — prefer it when you
-query far more than you persist, and load read-mostly bytes through the zero-copy
-`Index2DView` (34.96 us) rather than rebuilding an owned SoA index.
+`SimdIndex2D` searches faster than `Index2D` but **serializes slower**
+(1.4–1.9×). The on-disk format is AoS, one canonical format shared by both, so
+the bytes are interchangeable. `Index2D` stores AoS too and its `to_bytes_into`
+is close to a memcpy, while `SimdIndex2D` stores SoA (separate min/max columns,
+what makes its queries fast) and has to gather SoA→AoS. The `reused buffer` row
+isolates this best. Loading an owned copy came out the other way round, faster
+for `SimdIndex2D`, which the transpose does not explain. Load read-mostly bytes
+through the zero-copy `Index2DView` (54.3 us) rather than rebuilding an owned
+index.
 
 ### `static_aabb2d_index` 2.0.0 vs 2.1.0
 
@@ -909,55 +923,59 @@ item, which it yields lazily.
 
 Median per-round time relative to `bvh` (1.00), lower is better, from
 [`paired_competitors`](#reproducing) on the machines of
-[2D competitors](#2d-competitors):
+[2D competitors](#2d-competitors). As there, only the Zen 5 column uses `bvh`
+0.13.0:
 
-| Scene | Query | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 |
-|---|---|---|---:|---:|---:|---:|---:|
-| sparse | closest hit | `SimdIndex3D` | 0.38 | 0.73 | 0.46 | 0.64 | 0.71 |
-| sparse | closest hit | `Index3D` | 0.90 | 1.53 | 1.34 | 1.45 | 1.13 |
-| mid | closest hit | `SimdIndex3D` | 0.37 | 0.69 | 0.44 | 0.61 | 0.61 |
-| mid | closest hit | `Index3D` | 0.78 | 1.35 | 1.14 | 1.30 | 0.95 |
-| dense | closest hit | `SimdIndex3D` | 0.26 | 0.47 | 0.30 | 0.43 | 0.38 |
-| dense | closest hit | `Index3D` | 0.48 | 0.81 | 0.67 | 0.79 | 0.56 |
-| clustered | closest hit | `SimdIndex3D` | 1.09 | 1.50 | 1.21 | 1.41 | 1.77 |
-| clustered | closest hit | `Index3D` | 1.92 | 2.41 | 2.39 | 2.39 | 2.39 |
-| sparse | all hits | `SimdIndex3D` | 0.32 | 0.41 | 0.33 | 0.35 | 0.57 |
-| sparse | all hits | `Index3D` | 0.74 | 1.31 | 1.20 | 1.25 | 1.02 |
-| mid | all hits | `SimdIndex3D` | 0.24 | 0.37 | 0.25 | 0.31 | 0.52 |
-| mid | all hits | `Index3D` | 0.67 | 1.21 | 1.12 | 1.14 | 0.98 |
-| dense | all hits | `SimdIndex3D` | 0.17 | 0.29 | 0.15 | 0.26 | 0.40 |
-| dense | all hits | `Index3D` | 0.54 | 0.92 | 0.80 | 0.90 | 0.78 |
-| clustered | all hits | `SimdIndex3D` | 0.52 | 0.67 | 1.11 | 0.93 | 0.94 |
-| clustered | all hits | `Index3D` | 1.24 | 1.88 | 3.25 | 3.39 | 1.60 |
+| Scene | Query | Participant | Xeon (EMR) | Zen 3 | Zen 4 | Zen 4, no AVX-512 | N2 | Zen 5 laptop |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| sparse | closest hit | `SimdIndex3D` | 0.38 | 0.73 | 0.46 | 0.64 | 0.71 | 0.42 |
+| sparse | closest hit | `Index3D` | 0.90 | 1.53 | 1.34 | 1.45 | 1.13 | 1.16 |
+| mid | closest hit | `SimdIndex3D` | 0.37 | 0.69 | 0.44 | 0.61 | 0.61 | 0.41 |
+| mid | closest hit | `Index3D` | 0.78 | 1.35 | 1.14 | 1.30 | 0.95 | 1.04 |
+| dense | closest hit | `SimdIndex3D` | 0.26 | 0.47 | 0.30 | 0.43 | 0.38 | 0.31 |
+| dense | closest hit | `Index3D` | 0.48 | 0.81 | 0.67 | 0.79 | 0.56 | 0.72 |
+| clustered | closest hit | `SimdIndex3D` | 1.09 | 1.50 | 1.21 | 1.41 | 1.77 | 1.48 |
+| clustered | closest hit | `Index3D` | 1.92 | 2.41 | 2.39 | 2.39 | 2.39 | 3.45 |
+| sparse | all hits | `SimdIndex3D` | 0.32 | 0.41 | 0.33 | 0.35 | 0.57 | 0.26 |
+| sparse | all hits | `Index3D` | 0.74 | 1.31 | 1.20 | 1.25 | 1.02 | 0.97 |
+| mid | all hits | `SimdIndex3D` | 0.24 | 0.37 | 0.25 | 0.31 | 0.52 | 0.19 |
+| mid | all hits | `Index3D` | 0.67 | 1.21 | 1.12 | 1.14 | 0.98 | 0.75 |
+| dense | all hits | `SimdIndex3D` | 0.17 | 0.29 | 0.15 | 0.26 | 0.40 | 0.12 |
+| dense | all hits | `Index3D` | 0.54 | 0.92 | 0.80 | 0.90 | 0.78 | 0.56 |
+| clustered | all hits | `SimdIndex3D` | 0.52 | 0.67 | 1.11 | 0.93 | 0.94 | 0.80 |
+| clustered | all hits | `Index3D` | 1.24 | 1.88 | 3.25 | 3.39 | 1.60 | 3.09 |
 
 On uniform scenes `SimdIndex3D` wins closest hit by 1.4–3.8× and all hits by
-1.8–6.7× on every machine, more as the scene gets denser. On the clustered
+1.8–8.2× on every machine, more as the scene gets denser. On the clustered
 scene the SAH tree is structurally better: `bvh` wins closest hit by
 1.1–1.8×. All hits there come out between a 1.9× win for `SimdIndex3D` (the
 Xeon) and a 1.1× loss (the Zen 4). The scalar `Index3D` needs the dense scene
-or the Xeon to beat `bvh`; on AMD it trails by up to 1.5× on the sparse and mid ones.
+or the Xeon to beat `bvh`; on the AMD runners it trails by up to 1.5× on the sparse
+and mid ones. On the laptop it is level or ahead on all hits there and trails
+closest hit by up to 1.16×.
 
 Occlusion (`raycast_any`, any hit at all) was timed after `SimdIndex3D` moved
 to a depth-first descent, on a second set of machines: a cloud Xeon VM
 (family 6 model 85, the Skylake-SP line, AVX-512), a Zen 3 (EPYC 7763,
 two runs), a Zen 4 (EPYC 9V74) with AVX-512 exposed (one run) and a Neoverse
-N2 (one run). Same scenes and rays as above, time relative to `bvh`:
+N2 (one run). The Zen 5 column is newer, as above. Same scenes and rays, time
+relative to `bvh`:
 
-| Scene | Participant | Xeon (model 85) | Zen 3 | Zen 4 | N2 |
-|---|---|---:|---:|---:|---:|
-| sparse | `SimdIndex3D` | 0.40 | 0.53 | 0.42 | 0.67 |
-| sparse | `Index3D` | 1.03 | 1.39 | 1.39 | 1.06 |
-| mid | `SimdIndex3D` | 0.47 | 0.62 | 0.52 | 0.71 |
-| mid | `Index3D` | 1.20 | 1.61 | 1.61 | 1.19 |
-| dense | `SimdIndex3D` | 0.46 | 0.59 | 0.48 | 0.65 |
-| dense | `Index3D` | 1.16 | 1.48 | 1.48 | 1.11 |
-| clustered | `SimdIndex3D` | 1.20 | 1.30 | 1.15 | 1.71 |
-| clustered | `Index3D` | 2.09 | 2.37 | 2.33 | 2.30 |
+| Scene | Participant | Xeon (model 85) | Zen 3 | Zen 4 | N2 | Zen 5 laptop |
+|---|---|---:|---:|---:|---:|---:|
+| sparse | `SimdIndex3D` | 0.40 | 0.53 | 0.42 | 0.67 | 0.31 |
+| sparse | `Index3D` | 1.03 | 1.39 | 1.39 | 1.06 | 0.98 |
+| mid | `SimdIndex3D` | 0.47 | 0.62 | 0.52 | 0.71 | 0.38 |
+| mid | `Index3D` | 1.20 | 1.61 | 1.61 | 1.19 | 1.11 |
+| dense | `SimdIndex3D` | 0.46 | 0.59 | 0.48 | 0.65 | 0.38 |
+| dense | `Index3D` | 1.16 | 1.48 | 1.48 | 1.11 | 1.09 |
+| clustered | `SimdIndex3D` | 1.20 | 1.30 | 1.15 | 1.71 | 1.22 |
+| clustered | `Index3D` | 2.09 | 2.37 | 2.33 | 2.30 | 3.30 |
 
 `bvh`'s lazy iterator stops at the first leaf it reaches. So do both of
-ours. The scalar `Index3D::raycast_any` trails it by 1.03–1.61× on the uniform
-scenes. `SimdIndex3D::raycast_any` runs the same descent with the vector slab
-test of `raycast` and wins them by 1.4–2.5×. The clustered scene is the SAH
+ours. The scalar `Index3D::raycast_any` takes 0.98–1.61× of its time on the
+uniform scenes. `SimdIndex3D::raycast_any` runs the same descent with the vector slab
+test of `raycast` and wins them by 1.4–3.2×. The clustered scene is the SAH
 tree's again: `bvh` wins by 1.15–1.7×. Before the change `SimdIndex3D` stopped
 a front-to-back `raycast_each` with a priority queue it did not need and
 took 1.2–3.3× the `bvh` time; `paired_raycast_any` times the two forms against
@@ -971,8 +989,8 @@ mostly miss). On the model 85 Xeon the AVX2 kernel beats the AVX-512 one the
 dispatch picks by 8–10% on the 2D and clustered rows (the two are level on
 the others), while on the Zen 4 AVX-512 is ahead by 2–16%.
 
-The packed Hilbert tree builds ~7x faster than the SAH tree (4 ms against
-31 ms for 100k uniform boxes on the Zen 5 laptop, Criterion). Reproduce the
+The packed Hilbert tree builds ~9x faster than the SAH tree (5.4 ms against
+49 ms for 100k uniform boxes on the Zen 5 laptop, Criterion). Reproduce the
 Criterion view with `cargo bench --bench raycast3d_bench --features simd`.
 
 ## Ray-triangle closest hit (mesh payload)
@@ -1227,9 +1245,9 @@ separate SoA coordinate arrays. Reproduce with
 - `SimdIndex2D` and `SimdIndex3D` are best for heavier query batches where SIMD
   work amortizes well;
 - against `static_aabb2d_index` on query sets the branch predictor cannot
-  learn (a cloud Xeon, a Zen 3, a Zen 4, a Neoverse N2), scalar `Index2D`
+  learn (a cloud Xeon, a Zen 3, a Zen 4, a Neoverse N2, a Zen 5 laptop), scalar `Index2D`
   collects 1.4–1.8× faster on small windows and 2.6–3.3× on large ones. Its
-  `visit` leads by 1.1–1.5× and 2.3–2.5×; its early exit is 1.3–1.6× faster on
+  `visit` leads by 1.1–1.5× and 2.0–2.5×; its early exit is 1.3–1.6× faster on
   every window class. `Index2D` build is faster as well;
 - against the `bvh` crate, `SimdIndex3D` wins closest hit, all hits and
   occlusion on uniform scenes on every machine measured and loses closest hit

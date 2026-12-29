@@ -1,5 +1,5 @@
-//! This crate against `static_aabb2d_index`, FlatGeobuf and the `bvh` crate, in
-//! ONE binary, interleaved, on query sets sized by output class.
+//! This crate against `static_aabb2d_index`, FlatGeobuf, `geo-index` and the
+//! `bvh` crate, in ONE binary, interleaved, on query sets sized by output class.
 //!
 //! The Criterion suites (`flatgeobuf2d_bench`, `index2d_bench`,
 //! `raycast3d_bench`) time each participant in its own window, one after the
@@ -19,13 +19,14 @@
 //! 2D rows, reference `static_aabb2d_index`:
 //! - collect: its `query_with_stack` (a fresh `Vec` per query, its collecting
 //!   API) and `visit_query_with_stack` pushing into a reused `Vec`, against
-//!   FlatGeobuf's `search` and this crate's `search_with`;
+//!   FlatGeobuf's `search`, `geo-index`'s `search` (a fresh `Vec` per query)
+//!   and this crate's `search_with`;
 //! - visit: its callback `visit_query_with_stack` (a unit visitor, so no break
 //!   test) against `visit` summing indices;
 //! - first: its visitor breaking on the first hit against `first` and `any`.
 //!
-//! FlatGeobuf's `PackedRTree` has no callback or early-exit query, so it
-//! appears in the collect rows only. For `bvh`, closest hit is a hand-rolled
+//! FlatGeobuf's `PackedRTree` and `geo-index`'s `RTree` have no callback or
+//! early-exit query, so they appear in the collect rows only. For `bvh`, closest hit is a hand-rolled
 //! ordered traversal of its SAH tree (its API has none), all hits is its
 //! broad-phase `traverse_iterator`, and the occlusion test is that iterator's
 //! first item, which it yields lazily.
@@ -38,6 +39,8 @@ use std::hint::black_box;
 use std::ops::ControlFlow;
 
 use flatgeobuf::packed_r_tree::{NodeItem, PackedRTree, calc_extent, hilbert_sort};
+use geo_index::rtree::sort::HilbertSort;
+use geo_index::rtree::{RTree, RTreeBuilder, RTreeIndex};
 use packed_spatial_index::{
     Box2D, Box3D, Index2D, Index2DBuilder, Index3D, Index3DBuilder, NeighborWorkspace,
     SearchWorkspace, SimdIndex2D, SimdIndex3D,
@@ -86,6 +89,14 @@ fn build_static_aabb(boxes: &[[f64; 4]]) -> StaticAABB2DIndex<f64> {
     b.build().unwrap()
 }
 
+fn build_geo_index(boxes: &[[f64; 4]]) -> RTree<f64> {
+    let mut b = RTreeBuilder::<f64>::new_with_node_size(boxes.len() as u32, NODE_SIZE as u16);
+    for r in boxes {
+        b.add(r[0], r[1], r[2], r[3]);
+    }
+    b.finish::<HilbertSort>()
+}
+
 fn builder_2d(boxes: &[[f64; 4]]) -> Index2DBuilder {
     let mut b = Index2DBuilder::new(boxes.len()).node_size(NODE_SIZE);
     for r in boxes {
@@ -105,6 +116,7 @@ fn builder_3d(boxes: &[Box3D]) -> Index3DBuilder {
 struct Scene2D {
     fgb: PackedRTree,
     saabb: StaticAABB2DIndex<f64>,
+    geo: RTree<f64>,
     owned: Index2D,
     simd: SimdIndex2D,
 }
@@ -143,6 +155,13 @@ fn collect_rows(s: &Scene2D, label: &str, qs: &[[f64; 4]]) {
             let mut t = 0usize;
             for q in black_box(qs) {
                 t += s.fgb.search(q[0], q[1], q[2], q[3]).unwrap().len();
+            }
+            t
+        }),
+        paired::arm("geo-index search", || {
+            let mut t = 0usize;
+            for q in black_box(qs) {
+                t += s.geo.search(q[0], q[1], q[2], q[3]).len();
             }
             t
         }),
@@ -362,6 +381,7 @@ fn main() {
     let scene = Scene2D {
         fgb: build_flatgeobuf(&boxes),
         saabb: build_static_aabb(&boxes),
+        geo: build_geo_index(&boxes),
         owned: builder_2d(&boxes).finish().unwrap(),
         simd: builder_2d(&boxes).finish_simd().unwrap(),
     };

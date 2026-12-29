@@ -8,6 +8,8 @@ use std::io::Cursor;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group};
 use flatgeobuf::packed_r_tree::{NodeItem, PackedRTree, calc_extent, hilbert_sort};
+use geo_index::rtree::sort::HilbertSort;
+use geo_index::rtree::{RTree, RTreeBuilder, RTreeIndex};
 use packed_spatial_index::benchmark_support::SortKey2DStrategy;
 use packed_spatial_index::{Box2D, Index2D, Index2DBuilder, Index2DView};
 use rand::rngs::StdRng;
@@ -69,6 +71,14 @@ fn build_static_aabb(boxes: &[[f64; 4]]) -> StaticAABB2DIndex<f64> {
     builder.build().unwrap()
 }
 
+fn build_geo_index(boxes: &[[f64; 4]]) -> RTree<f64> {
+    let mut builder = RTreeBuilder::<f64>::new_with_node_size(boxes.len() as u32, NODE_SIZE as u16);
+    for b in boxes {
+        builder.add(b[0], b[1], b[2], b[3]);
+    }
+    builder.finish::<HilbertSort>()
+}
+
 fn build_index(boxes: &[[f64; 4]], parallel: bool) -> Index2D {
     let mut builder = Index2DBuilder::new(boxes.len())
         .node_size(NODE_SIZE)
@@ -112,6 +122,9 @@ fn bench_build(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("static_aabb", n), &boxes, |b, boxes| {
             b.iter(|| black_box(build_static_aabb(boxes)))
         });
+        group.bench_with_input(BenchmarkId::new("geo_index", n), &boxes, |b, boxes| {
+            b.iter(|| black_box(build_geo_index(boxes)))
+        });
         group.bench_with_input(BenchmarkId::new("index_serial", n), &boxes, |b, boxes| {
             b.iter(|| black_box(build_index(boxes, false)))
         });
@@ -129,6 +142,7 @@ fn bench_search(c: &mut Criterion) {
     let boxes = gen_boxes(n, 0xF6B);
     let flatgeobuf = build_flatgeobuf(&boxes);
     let static_aabb = build_static_aabb(&boxes);
+    let geo = build_geo_index(&boxes);
     let index = build_index(&boxes, false);
     let simd = build_simd_index(&boxes);
 
@@ -152,6 +166,15 @@ fn bench_search(c: &mut Criterion) {
                     total += static_aabb
                         .query_with_stack(q[0], q[1], q[2], q[3], &mut stack)
                         .len();
+                }
+                black_box(total)
+            })
+        });
+        group.bench_function("geo_index_search", |b| {
+            b.iter(|| {
+                let mut total = 0usize;
+                for q in &queries {
+                    total += geo.search(q[0], q[1], q[2], q[3]).len();
                 }
                 black_box(total)
             })
@@ -186,6 +209,7 @@ fn bench_persistence(c: &mut Criterion) {
     let flatgeobuf = build_flatgeobuf(&boxes);
     let index = build_index(&boxes, false);
     let index_bytes = index.to_bytes();
+    let simd = build_simd_index(&boxes);
 
     let mut flatgeobuf_bytes = Vec::new();
     flatgeobuf.stream_write(&mut flatgeobuf_bytes).unwrap();
@@ -221,6 +245,17 @@ fn bench_persistence(c: &mut Criterion) {
     });
     group.bench_function("index_from_bytes_owned", |b| {
         b.iter(|| black_box(Index2D::from_bytes(&index_bytes).unwrap()))
+    });
+    group.bench_function("simd_to_bytes", |b| b.iter(|| black_box(simd.to_bytes())));
+    group.bench_function("simd_to_bytes_into", |b| {
+        let mut out = Vec::with_capacity(index_bytes.len());
+        b.iter(|| {
+            simd.to_bytes_into(&mut out);
+            black_box(out.len())
+        })
+    });
+    group.bench_function("simd_from_bytes_owned", |b| {
+        b.iter(|| black_box(packed_spatial_index::SimdIndex2D::from_bytes(&index_bytes).unwrap()))
     });
     group.bench_function("index_from_bytes_view", |b| {
         b.iter(|| black_box(Index2DView::from_bytes(&index_bytes).unwrap()))

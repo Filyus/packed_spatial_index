@@ -181,21 +181,21 @@ the Zen 5 laptop, with persistence on the canonical byte format for the same
 
 | Benchmark | FlatGeobuf | `static_aabb2d_index` | `geo-index` | `Index2D` | `SimdIndex2D` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Full build | 7.19 ms | 8.89 ms | 6.88 ms | 3.05 ms serial / 2.35 ms parallel | - |
-| Serialize built tree (fresh buffer) | - | - | - | 548.8 us | 769.1 us |
-| Serialize built tree (reused buffer) | 187.7 us | - | - | 83.0 us | 157.7 us |
-| Load owned tree | 954.6 us | - | - | 978.1 us | 629.1 us |
-| Load zero-copy view | - | - | - | 54.3 us | n/a |
+| Full build | 5.26 ms | 6.85 ms | 5.46 ms | 2.36 ms serial / 1.83 ms parallel | - |
+| Serialize built tree (fresh buffer) | - | - | - | 421 us | 638 us |
+| Serialize built tree (reused buffer) | 132.8 us | - | - | 71.6 us | 118.7 us |
+| Load owned tree | 730 us | - | - | 384 us | 450 to 690 us |
+| Load zero-copy view | - | - | - | 36.5 us | n/a |
 
-`SimdIndex2D` searches faster than `Index2D` but **serializes slower**
-(1.4–1.9×). The on-disk format is AoS, one canonical format shared by both, so
+`SimdIndex2D` searches faster than `Index2D` but **serializes and loads slower**
+(1.2–1.8×). The on-disk format is AoS, one canonical format shared by both, so
 the bytes are interchangeable. `Index2D` stores AoS too and its `to_bytes_into`
 is close to a memcpy, while `SimdIndex2D` stores SoA (separate min/max columns,
-what makes its queries fast) and has to gather SoA→AoS. The `reused buffer` row
-isolates this best. Loading an owned copy came out the other way round, faster
-for `SimdIndex2D`, which the transpose does not explain. Load read-mostly bytes
-through the zero-copy `Index2DView` (54.3 us) rather than rebuilding an owned
-index.
+what makes its queries fast) and has to gather SoA→AoS to serialize and scatter
+AoS→SoA to load. The `reused buffer` row isolates this best. The owned
+`SimdIndex2D` load lands at one of two times from run to run. Load read-mostly
+bytes through the zero-copy `Index2DView` (36.5 us) rather than rebuilding an
+owned index.
 
 ### `static_aabb2d_index` 2.0.0 vs 2.1.0
 
@@ -256,16 +256,16 @@ with `node_size = 16`; search and KNN use 1,000 query boxes or points.
 
 | Persistence | `Index2D` | `Index3D` | 3D speed |
 | --- | ---: | ---: | ---: |
-| Serialize built tree (fresh buffer) | 399.11 us | 558.86 us | 0.71x |
-| Serialize built tree (reused buffer) | 68.02 us | 96.21 us | 0.71x |
-| Load owned tree | 372.24 us | 520.90 us | 0.71x |
-| Load zero-copy view | 34.96 us | 36.26 us | 0.96x |
+| Serialize built tree (fresh buffer) | 421 us | 586 us | 0.72x |
+| Serialize built tree (reused buffer) | 71.6 us | 100.9 us | 0.71x |
+| Load owned tree | 384 us | 556 us | 0.69x |
+| Load zero-copy view | 36.5 us | 36.6 us | 1.00x |
 
 | SIMD persistence | `SimdIndex2D` | `SimdIndex3D` | 3D speed |
 | --- | ---: | ---: | ---: |
-| Serialize built tree (fresh buffer) | 613.21 us | 894.42 us | 0.69x |
-| Serialize built tree (reused buffer) | 160.86 us | 263.74 us | 0.61x |
-| Load owned tree | 554.75 us | 939.51 us | 0.59x |
+| Serialize built tree (fresh buffer) | 638 us | 985 us | 0.65x |
+| Serialize built tree (reused buffer) | 118.7 us | 196 us | 0.61x |
+| Load owned tree | 450 to 690 us | 1.03 ms | 0.44x to 0.67x |
 
 ## 3D SIMD
 
@@ -989,8 +989,8 @@ mostly miss). On the model 85 Xeon the AVX2 kernel beats the AVX-512 one the
 dispatch picks by 8–10% on the 2D and clustered rows (the two are level on
 the others), while on the Zen 4 AVX-512 is ahead by 2–16%.
 
-The packed Hilbert tree builds ~9x faster than the SAH tree (5.4 ms against
-49 ms for 100k uniform boxes on the Zen 5 laptop, Criterion). Reproduce the
+The packed Hilbert tree builds ~9x faster than the SAH tree (3.9 ms against
+35 ms for 100k uniform boxes on the Zen 5 laptop, Criterion). Reproduce the
 Criterion view with `cargo bench --bench raycast3d_bench --features simd`.
 
 ## Ray-triangle closest hit (mesh payload)

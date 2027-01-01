@@ -28,6 +28,7 @@ pub(crate) use payload_chunk::{PYLD_DESC_LEN, PYLD_DESC_LEN_FIXED, TAG_PYLD, par
 #[cfg(feature = "stream")]
 pub(crate) use prefix_chunk::parse_pfix_chunk;
 pub(crate) use prefix_chunk::{PFIX_DESC_LEN, TAG_PFIX};
+use std::borrow::Cow;
 pub(crate) use tree_chunk::{TAG_TREE, TREE_DESC_LEN, parse_tree_chunk};
 pub(crate) use writer::{ByteWriter, SerializerPayloads, write_index_container};
 
@@ -224,21 +225,22 @@ pub(crate) fn parse_index(
     Ok((parsed, payload))
 }
 
-/// An owned tree transposed out of a container's `TREE` chunk: boxes as raw
+/// The plain columns of a container's `TREE` chunk for an owned load: boxes as raw
 /// little-endian records and indices as raw little-endian `u64`s, in the same
 /// order and encoding as the SoA sections, so callers reuse their usual
-/// column-copy helpers.
-pub(crate) struct OwnedTree {
+/// column-copy helpers. They borrow the input when it already holds the SoA
+/// sections and own a buffer only when they had to be transposed.
+pub(crate) struct OwnedTree<'a> {
     pub(crate) node_size: usize,
     pub(crate) num_items: usize,
     pub(crate) num_nodes: usize,
     pub(crate) level_bounds: Vec<usize>,
-    pub(crate) entries: Vec<u8>,
-    pub(crate) indices: Vec<u8>,
+    pub(crate) entries: Cow<'a, [u8]>,
+    pub(crate) indices: Cow<'a, [u8]>,
 }
 
-/// Parse a container's `TREE` chunk into owned columns, accepting both
-/// serializable layouts. The SoA sections copy verbatim; the interleaved
+/// Parse a container's `TREE` chunk into plain columns, accepting both
+/// serializable layouts. The SoA sections are borrowed as they are; the interleaved
 /// layout — each node's index stored next to its box, which is what lets the
 /// streaming reader fetch a level in one gather — is transposed, because an
 /// in-memory index wants plain columns. This is how an interleaved artifact
@@ -248,7 +250,7 @@ pub(crate) fn parse_index_owned(
     bytes: &[u8],
     dimensions: usize,
     coord_bytes: usize,
-) -> Result<OwnedTree, LoadError> {
+) -> Result<OwnedTree<'_>, LoadError> {
     let chunks = parse_container(bytes, &[TAG_TREE])?;
     let tree_ref = find_chunk(&chunks, TAG_TREE).ok_or(LoadError::InvalidTree)?;
     let (desc, node_data) =
@@ -282,7 +284,7 @@ pub(crate) fn parse_index_owned(
             entries.extend_from_slice(&node_data[base..base + record]);
             indices.extend_from_slice(&node_data[base + record..base + stride]);
         }
-        (entries, indices)
+        (Cow::Owned(entries), Cow::Owned(indices))
     } else {
         let node_len = entries_len
             .checked_add(indices_len)
@@ -291,8 +293,8 @@ pub(crate) fn parse_index_owned(
             return Err(LoadError::InvalidTree);
         }
         (
-            node_data[..entries_len].to_vec(),
-            node_data[entries_len..].to_vec(),
+            Cow::Borrowed(&node_data[..entries_len]),
+            Cow::Borrowed(&node_data[entries_len..]),
         )
     };
 

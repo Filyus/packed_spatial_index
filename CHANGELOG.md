@@ -4,6 +4,12 @@ All notable changes to this crate are documented here.
 
 ## [Unreleased]
 
+### Persistence
+
+- `Index2D::from_bytes` and `Index3D::from_bytes` no longer copy the tree
+  sections into a temporary buffer first. Loading 100,000 boxes is about 2.6x
+  faster in 2D. The extra copy came in with interleaved loading.
+
 ### Streaming
 
 - `extent()` is now available on all streaming index types with any reader,

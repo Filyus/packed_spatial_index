@@ -280,6 +280,7 @@ fn extent_3d(items: &[Box3D]) -> Box3D {
 /// let index = builder.finish_simd().unwrap();
 /// assert_eq!(index.search(Box3D::new(0.5, 0.5, 0.5, 0.5, 0.5, 0.5)), vec![0]);
 /// ```
+#[derive(Clone)]
 pub struct SimdIndex3D {
     node_size: usize,
     num_items: usize,
@@ -573,6 +574,11 @@ impl SimdIndex3D {
     /// Number of indexed items.
     pub fn num_items(&self) -> usize {
         self.num_items
+    }
+
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
     }
 
     /// Return the total extent of indexed items, or `None` for an empty index.
@@ -2966,6 +2972,7 @@ fn lane4_3d(entries: &[u8], base: usize, field: usize) -> f64x4 {
 /// assert_eq!(view.search(Box3D::new(0.5, 0.5, 0.5, 0.5, 0.5, 0.5)), vec![0]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+#[derive(Clone)]
 pub struct SimdIndex3DView<'a> {
     node_size: usize,
     num_items: usize,
@@ -3224,11 +3231,11 @@ impl<'a> SimdIndex3DView<'a> {
         count
     }
     /// Borrow a zero-copy view over the canonical `PSINDEX` 3D bytes.
+    ///
+    /// Any payload section is ignored: read it through
+    /// [`Index3DView::payload`](crate::Index3DView::payload) over the same bytes.
     pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, LoadError> {
-        let (parsed, payload) = parse_index(bytes, 3, 8)?;
-        if payload.is_some() {
-            return Err(LoadError::PayloadNotSupported);
-        }
+        let (parsed, _payload) = parse_index(bytes, 3, 8)?;
         let aggregates = parse_aggregates(bytes, parsed.num_nodes, parsed.num_items)?;
         Ok(Self {
             node_size: parsed.node_size,
@@ -3294,6 +3301,11 @@ impl<'a> SimdIndex3DView<'a> {
     /// Return the number of indexed items.
     pub fn num_items(&self) -> usize {
         self.num_items
+    }
+
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
     }
 
     /// Return the packed node size.

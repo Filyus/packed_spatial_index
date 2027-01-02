@@ -53,13 +53,11 @@ impl SimdIndex2D {
     /// Load a SIMD index from bytes produced by [`to_bytes`](Self::to_bytes) or by
     /// [`Index2D::to_bytes`](crate::Index2D::to_bytes); the AoS box records are
     /// scattered into the structure-of-arrays columns.
+    ///
+    /// Any payload section is ignored: read it through
+    /// [`Index2DView::payload`](crate::Index2DView::payload) over the same bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LoadError> {
-        let (parsed, payload) = parse_index(bytes, 2, 8)?;
-        // SIMD indexes do not expose payloads; refuse a payload file rather than
-        // silently drop the data (SIMD indexes have no payload accessor).
-        if payload.is_some() {
-            return Err(LoadError::PayloadNotSupported);
-        }
+        let (parsed, _payload) = parse_index(bytes, 2, 8)?;
         let num_nodes = parsed.num_nodes;
         let level_bounds = parsed.level_bounds;
 

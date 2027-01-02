@@ -245,6 +245,7 @@ fn each_overlap_rev<const MASKED: bool>(boxes: &[Box2D], query: Box2D, mut f: im
 /// assert_eq!(index.num_items(), 2);
 /// assert_eq!(index.search(Box2D::new(0.0, 0.0, 2.0, 2.0)), vec![0]);
 /// ```
+#[derive(Clone)]
 pub struct Index2D {
     pub(crate) node_size: usize,
     pub(crate) num_items: usize,
@@ -258,6 +259,11 @@ impl Index2D {
     /// Return the number of indexed items.
     pub fn num_items(&self) -> usize {
         self.num_items
+    }
+
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
     }
 
     /// Return the total extent of indexed items, or `None` for an empty index.
@@ -2558,6 +2564,7 @@ impl Index2D {
 /// let view = Index2DView::from_bytes(&bytes).unwrap();
 /// assert_eq!(view.search(Box2D::new(0.0, 0.0, 2.0, 2.0)), vec![0]);
 /// ```
+#[derive(Clone)]
 pub struct Index2DView<'a> {
     node_size: usize,
     num_items: usize,
@@ -2779,6 +2786,11 @@ impl<'a> Index2DView<'a> {
     /// Return the number of indexed items.
     pub fn num_items(&self) -> usize {
         self.num_items
+    }
+
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
     }
 
     /// Return the total extent of indexed items, or `None` for an empty view.

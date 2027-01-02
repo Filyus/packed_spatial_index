@@ -2,6 +2,7 @@ use super::{LoadError, read_u64_at, read_u64_le_unchecked, usize_from_u64};
 
 /// Validated slices of the optional trailing payload section. Borrowed by the
 /// zero-copy views to serve `payload(id)`.
+#[derive(Clone)]
 pub(crate) struct ParsedPayload<'a> {
     /// `(num_items + 1)` little-endian `u64` prefix offsets into `blobs`. Empty
     /// for a fixed-width payload (`stride != 0`), which needs no table.

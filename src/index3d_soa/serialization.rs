@@ -60,11 +60,11 @@ impl SimdIndex3D {
     /// Load a SIMD 3D index from bytes produced by [`to_bytes`](Self::to_bytes) or by
     /// [`Index3D::to_bytes`](crate::Index3D::to_bytes); the AoS box records are
     /// scattered into the structure-of-arrays columns.
+    ///
+    /// Any payload section is ignored: read it through
+    /// [`Index3DView::payload`](crate::Index3DView::payload) over the same bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LoadError> {
-        let (parsed, payload) = parse_index(bytes, 3, 8)?;
-        if payload.is_some() {
-            return Err(LoadError::PayloadNotSupported);
-        }
+        let (parsed, _payload) = parse_index(bytes, 3, 8)?;
         let num_nodes = parsed.num_nodes;
         let level_bounds = parsed.level_bounds;
 

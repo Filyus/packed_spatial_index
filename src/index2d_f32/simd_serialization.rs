@@ -41,13 +41,10 @@ impl SimdIndex2DF32 {
         .expect("index-only serialization cannot fail");
     }
 
-    /// Load from bytes produced by [`to_bytes`](Self::to_bytes). A payload section
-    /// is rejected (this SIMD index carries boxes only).
+    /// Load from bytes produced by [`to_bytes`](Self::to_bytes).
+    /// Any payload section is ignored: this index carries boxes only.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LoadError> {
-        let (parsed, payload) = parse_index(bytes, 2, 4)?;
-        if payload.is_some() {
-            return Err(LoadError::PayloadNotSupported);
-        }
+        let (parsed, _payload) = parse_index(bytes, 2, 4)?;
         let aggregates = parse_aggregates(bytes, parsed.num_nodes, parsed.num_items)?
             .map(|v| aggregates_from_view(&v, parsed.num_items));
         let mut index = index2d_from_columns(columns2d_from_parsed(&parsed));

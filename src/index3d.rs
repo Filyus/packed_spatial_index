@@ -128,6 +128,7 @@ fn prefetch_aos_node3d(entries: &[Box3D], indices: &[usize], node_index: usize, 
 ///     vec![0]
 /// );
 /// ```
+#[derive(Clone)]
 pub struct Index3D {
     pub(crate) node_size: usize,
     pub(crate) num_items: usize,
@@ -141,6 +142,11 @@ impl Index3D {
     /// Return the number of indexed items.
     pub fn num_items(&self) -> usize {
         self.num_items
+    }
+
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
     }
 
     /// Return the total extent of indexed items, or `None` for an empty index.
@@ -2288,6 +2294,7 @@ impl Index3D {
 /// let view = Index3DView::from_bytes(&bytes).unwrap();
 /// assert_eq!(view.search(Box3D::new(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)), vec![0]);
 /// ```
+#[derive(Clone)]
 pub struct Index3DView<'a> {
     node_size: usize,
     num_items: usize,
@@ -2504,6 +2511,11 @@ impl<'a> Index3DView<'a> {
     /// Return the number of indexed items.
     pub fn num_items(&self) -> usize {
         self.num_items
+    }
+
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
     }
 
     /// Return the total extent of indexed items, or `None` for an empty view.

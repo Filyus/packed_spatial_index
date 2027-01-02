@@ -114,6 +114,7 @@ mod builder3d;
 mod capsule;
 mod cone;
 mod config;
+mod debug;
 mod estimate;
 #[cfg(feature = "f32-storage")]
 mod f32_storage;

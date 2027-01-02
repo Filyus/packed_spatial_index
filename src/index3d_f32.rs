@@ -280,6 +280,7 @@ fn build_single_node_3d_f32(
 /// assert!(index.search(Box3D::new(0.5, 0.5, 0.5, 0.5, 0.5, 0.5)).contains(&0));
 /// ```
 #[cfg(feature = "simd")]
+#[derive(Clone)]
 pub struct SimdIndex3DF32 {
     node_size: usize,
     num_items: usize,
@@ -1454,6 +1455,11 @@ impl SimdIndex3DF32 {
         self.num_items
     }
 
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
+    }
+
     /// Total extent of indexed items, or `None` for an empty index.
     ///
     /// The returned box covers the exact f64 extent.
@@ -2502,6 +2508,7 @@ fn axis_distance(point: f64, min: f64, max: f64) -> f64 {
 /// `search_exact` for exact range hits when the original f64 boxes are
 /// available.
 #[cfg(feature = "simd")]
+#[derive(Clone)]
 pub struct SimdIndex3DF32View<'a> {
     node_size: usize,
     num_items: usize,
@@ -2827,18 +2834,16 @@ impl<'a> SimdIndex3DF32View<'a> {
             self, agg, decide, visitor,
         ))
     }
-    /// Borrow a zero-copy view over f32-format 3D `PSINDEX` bytes.
     /// Per-node aggregate summaries attached to this view, if present in the
     /// serialized bytes.
     pub fn aggregates(&self) -> Option<&crate::AggregatesView<'a>> {
         self.aggregates.as_ref()
     }
 
+    /// Borrow a zero-copy view over f32-format 3D `PSINDEX` bytes.
+    /// Any payload section is ignored: this view carries boxes only.
     pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, LoadError> {
-        let (parsed, payload) = parse_index(bytes, 3, 4)?;
-        if payload.is_some() {
-            return Err(LoadError::PayloadNotSupported);
-        }
+        let (parsed, _payload) = parse_index(bytes, 3, 4)?;
         let aggregates =
             crate::persistence::parse_aggregates(bytes, parsed.num_nodes, parsed.num_items)?;
         Ok(Self {
@@ -2856,6 +2861,11 @@ impl<'a> SimdIndex3DF32View<'a> {
     /// Number of indexed items.
     pub fn num_items(&self) -> usize {
         self.num_items
+    }
+
+    /// Whether the index has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
     }
 
     /// Packed node size.
@@ -3440,6 +3450,7 @@ impl crate::neighbors::PointKnn for SimdIndex3DF32View<'_> {
 /// peak build memory is the f32 tree, not f64. Range and ray results are a
 /// conservative **superset** of the f64 index (every exact hit, plus a few
 /// near-boundary false positives from the outward rounding).
+#[derive(Clone)]
 pub struct Index3DF32 {
     node_size: usize,
     num_items: usize,

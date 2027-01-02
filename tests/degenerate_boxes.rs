@@ -57,8 +57,7 @@ fn the_2d_builder_rejects_crossed_and_nan_bounds() {
         for (n, at) in [(1usize, 0usize), (5, 3), (200, 137)] {
             let err = builder_2d(bad, n, at)
                 .finish()
-                .err()
-                .expect("crossed bounds must be rejected");
+                .expect_err("crossed bounds must be rejected");
             assert!(
                 matches!(err, BuildError::InvalidItemBounds { at: reported } if reported == at),
                 "{what}, n={n}: expected InvalidItemBounds at {at}, got {err:?}"
@@ -73,8 +72,7 @@ fn every_2d_finish_variant_rejects_them() {
     assert!(matches!(
         builder_2d(INVERTED_2D, 5, 2)
             .finish_simd()
-            .err()
-            .expect("crossed bounds must be rejected"),
+            .expect_err("crossed bounds must be rejected"),
         BuildError::InvalidItemBounds { at: 2 }
     ));
     #[cfg(feature = "f32-storage")]
@@ -82,15 +80,13 @@ fn every_2d_finish_variant_rejects_them() {
         assert!(matches!(
             builder_2d(INVERTED_2D, 5, 2)
                 .finish_f32()
-                .err()
-                .expect("crossed bounds must be rejected"),
+                .expect_err("crossed bounds must be rejected"),
             BuildError::InvalidItemBounds { at: 2 }
         ));
         assert!(matches!(
             builder_2d(INVERTED_2D, 5, 2)
                 .finish_simd_f32()
-                .err()
-                .expect("crossed bounds must be rejected"),
+                .expect_err("crossed bounds must be rejected"),
             BuildError::InvalidItemBounds { at: 2 }
         ));
     }
@@ -104,8 +100,7 @@ fn the_3d_builder_rejects_them_including_the_z_axis() {
     assert!(matches!(
         builder
             .finish()
-            .err()
-            .expect("crossed bounds must be rejected"),
+            .expect_err("crossed bounds must be rejected"),
         BuildError::InvalidItemBounds { at: 1 }
     ));
 }

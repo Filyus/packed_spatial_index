@@ -9,6 +9,9 @@ All notable changes to this crate are documented here.
 - `Index2D::from_bytes` and `Index3D::from_bytes` no longer copy the tree
   sections into a temporary buffer first. Loading 100,000 boxes is about 2.6x
   faster in 2D. The extra copy came in with interleaved loading.
+- The SIMD indexes and views, `f64` and `f32`, now load files that carry a
+  payload and ignore it, as the scalar indexes already did. They used to return
+  `LoadError::PayloadNotSupported`, which no loader returns any more.
 
 ### Streaming
 
@@ -52,6 +55,10 @@ All notable changes to this crate are documented here.
 - Added `search_into`, `search_with`, `raycast_into`, `raycast_any` and
   `raycast_each` to `Index2DF32` and `Index3DF32`. `raycast_any` takes 0.04–0.19
   of the time of `raycast(..).is_empty()` on 1M boxes, 0.31–0.47 on 10 000.
+
+- Every in-memory index and view now implements `Clone`, and has `is_empty`.
+  All index types, streaming ones included, implement `Debug` as a short
+  summary: item count, node size and extent.
 
 - **Node-by-node traversal with leaf ranges.** Added `visit_nodes` and
   `visit_nodes_with_aggregates` to `Index2D`, `Index3D`, `Index2DView` and

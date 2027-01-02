@@ -8,6 +8,8 @@ pub enum LoadError {
     /// The buffer uses a newer or otherwise unsupported format version.
     UnsupportedVersion,
     /// The buffer contains item payloads, but this loader exposes only index boxes.
+    ///
+    /// No longer returned: every box-only loader ignores the payload section.
     PayloadNotSupported,
     /// The buffer ended before a complete header or section could be read.
     Truncated,

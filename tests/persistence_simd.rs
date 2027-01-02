@@ -5,8 +5,8 @@
 //! format, so bytes written by one must load into the other.
 
 use packed_spatial_index::{
-    Box2D, Box3D, Index2D, Index2DBuilder, Index3D, Index3DBuilder, LoadError, SimdIndex2D,
-    SimdIndex2DView, SimdIndex3D, SimdIndex3DView,
+    Box2D, Box3D, Index2D, Index2DBuilder, Index3D, Index3DBuilder, SimdIndex2D, SimdIndex2DView,
+    SimdIndex3D, SimdIndex3DView,
 };
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -130,32 +130,43 @@ fn simd3d_bytes_match_aos_and_round_trip() {
 }
 
 #[test]
-fn simd_loaders_report_payload_not_supported() {
-    let mut builder = Index2DBuilder::new(1);
-    builder.add(Box2D::new(0.0, 0.0, 1.0, 1.0));
-    let index = builder.finish().unwrap();
-    let payload_bytes = index.to_bytes_with_payloads(&[vec![1, 2, 3]]).unwrap();
-    assert!(matches!(
-        SimdIndex2D::from_bytes(&payload_bytes),
-        Err(LoadError::PayloadNotSupported)
-    ));
-    assert_eq!(
-        SimdIndex2DView::from_bytes(&payload_bytes).map(|_| ()),
-        Err(LoadError::PayloadNotSupported)
-    );
+fn simd_loaders_ignore_a_payload() {
+    const N: usize = 200;
+    let blobs: Vec<Vec<u8>> = (0..N).map(|i| vec![i as u8; i % 7]).collect();
 
-    let mut builder = Index3DBuilder::new(1);
-    builder.add(Box3D::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0));
+    let mut builder = Index2DBuilder::new(N);
+    for i in 0..N {
+        let x = i as f64;
+        builder.add(Box2D::new(x, 0.0, x + 0.5, 1.0));
+    }
     let index = builder.finish().unwrap();
-    let payload_bytes = index.to_bytes_with_payloads(&[vec![4, 5, 6]]).unwrap();
-    assert!(matches!(
-        SimdIndex3D::from_bytes(&payload_bytes),
-        Err(LoadError::PayloadNotSupported)
-    ));
-    assert_eq!(
-        SimdIndex3DView::from_bytes(&payload_bytes).map(|_| ()),
-        Err(LoadError::PayloadNotSupported)
-    );
+    let bytes = index.to_bytes_with_payloads(&blobs).unwrap();
+    let window = Box2D::new(20.0, 0.0, 60.0, 1.0);
+    let mut want = index.search(window);
+    want.sort_unstable();
+    let simd = SimdIndex2D::from_bytes(&bytes).unwrap();
+    let view = SimdIndex2DView::from_bytes(&bytes).unwrap();
+    for mut got in [simd.search(window), view.search(window)] {
+        got.sort_unstable();
+        assert_eq!(got, want);
+    }
+
+    let mut builder = Index3DBuilder::new(N);
+    for i in 0..N {
+        let x = i as f64;
+        builder.add(Box3D::new(x, 0.0, 0.0, x + 0.5, 1.0, 1.0));
+    }
+    let index = builder.finish().unwrap();
+    let bytes = index.to_bytes_with_payloads(&blobs).unwrap();
+    let window = Box3D::new(20.0, 0.0, 0.0, 60.0, 1.0, 1.0);
+    let mut want = index.search(window);
+    want.sort_unstable();
+    let simd = SimdIndex3D::from_bytes(&bytes).unwrap();
+    let view = SimdIndex3DView::from_bytes(&bytes).unwrap();
+    for mut got in [simd.search(window), view.search(window)] {
+        got.sort_unstable();
+        assert_eq!(got, want);
+    }
 }
 
 #[test]

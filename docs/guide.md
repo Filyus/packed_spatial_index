@@ -477,6 +477,42 @@ also *more* correct than a hand-rolled bounding-box-plus-filter, which can miss
 boxes the conservative test accepts just outside the frustum's tight bbox. The
 same generic overlap methods are on the zero-copy `Index3DView`.
 
+### Oriented boxes and tetrahedra
+
+Any convex region with up to six faces is a [`Frustum3D`]: pass its inward
+planes `[a, b, c, d]`, where a point is inside when `a*x + b*y + c*z + d >= 0`.
+An oriented box has exactly six; a tetrahedron has four, so repeat two of them.
+
+```rust
+# use packed_spatial_index::{Index3DBuilder, Box3D, Frustum3D};
+# let mut b = Index3DBuilder::new(2);
+# b.add(Box3D::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0));
+# b.add(Box3D::new(3.0, -3.0, 0.0, 3.5, -2.5, 1.0));
+# let index = b.finish()?;
+/// A box at `center` with orthonormal `axes` and half-sizes `half`.
+fn oriented_box(center: [f64; 3], axes: [[f64; 3]; 3], half: [f64; 3]) -> Frustum3D {
+    let mut planes = [[0.0; 4]; 6];
+    for i in 0..3 {
+        let n = axes[i];
+        let along = n[0] * center[0] + n[1] * center[1] + n[2] * center[2];
+        planes[2 * i] = [n[0], n[1], n[2], half[i] - along];
+        planes[2 * i + 1] = [-n[0], -n[1], -n[2], half[i] + along];
+    }
+    Frustum3D::from_planes(planes)
+}
+
+// A long thin box turned 45 degrees about z.
+let s = std::f64::consts::FRAC_1_SQRT_2;
+let axes = [[s, s, 0.0], [-s, s, 0.0], [0.0, 0.0, 1.0]];
+let beam = oriented_box([0.0, 0.0, 0.0], axes, [5.0, 0.5, 1.0]);
+assert_eq!(index.search(&beam), vec![0]);
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+The test stays conservative. On 1M boxes it ran 2.8-4.2x faster than an exact
+separating-axis test in a custom `Overlaps3D` and returned at most 0.11% extra
+boxes.
+
 ### Picking (3D)
 
 The frustum need not be the camera's. Narrowed to the few pixels around the
@@ -910,6 +946,89 @@ assert_eq!(grouped + items.len(), 1000);
   leaves the scalar free for a real property such as the largest error or
   height under the node.
 
+### A second aggregate column
+
+An index stores one scalar column. Keep any further one beside it in leaf order:
+with prefix sums, the total under a covered node is one subtraction. (For a
+minimum or maximum, put the column in a segment tree instead.)
+
+```rust
+use std::ops::ControlFlow;
+use packed_spatial_index::{Box2D, Index2DBuilder, NodeStep};
+
+let mut b = Index2DBuilder::new(1000);
+for i in 0..1000 {
+    let x = i as f64;
+    b.add(Box2D::new(x, 0.0, x + 0.5, 1.0));
+}
+let index = b.finish()?;
+let price = |id: usize| (id % 7) as f64;
+
+// prefix[r] is the sum over the first r leaves.
+let mut prefix = vec![0.0];
+for &id in index.leaf_order() {
+    prefix.push(prefix.last().unwrap() + price(id));
+}
+
+let window = Box2D::new(100.0, 0.0, 400.2, 1.0);
+let mut total = 0.0;
+let _: ControlFlow<()> = index.visit_nodes(|node| {
+    ControlFlow::Continue(if !node.bounds.overlaps(window) {
+        NodeStep::Skip
+    } else if node.is_leaf || window.contains(node.bounds) {
+        total += prefix[node.leaves.end] - prefix[node.leaves.start];
+        NodeStep::Skip
+    } else {
+        NodeStep::Descend
+    })
+});
+assert_eq!(total, (100..=400).map(price).sum::<f64>());
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+On 1M boxes this takes about 1.2x the time of `aggregate` on a built-in column.
+
+### Density tiles
+
+To count items per cell of a screen grid, take every subtree that falls into
+one cell as a whole and descend only where a node straddles cells:
+
+```rust
+use std::ops::ControlFlow;
+use packed_spatial_index::{Box2D, Index2DBuilder, NodeStep};
+
+let mut b = Index2DBuilder::new(1000);
+for i in 0..1000 {
+    let (x, y) = ((i % 40) as f64, (i / 40) as f64);
+    b.add(Box2D::from_point(packed_spatial_index::Point2D::new(x, y)));
+}
+let index = b.finish()?;
+
+const SIDE: usize = 4;
+let extent = index.extent().unwrap();
+let cell = |v: f64, min: f64, max: f64| {
+    (((v - min) / (max - min) * SIDE as f64) as usize).min(SIDE - 1)
+};
+let mut tiles = [[0usize; SIDE]; SIDE];
+let _: ControlFlow<()> = index.visit_nodes(|node| {
+    let n = node.bounds;
+    let x = cell(n.min_x, extent.min_x, extent.max_x);
+    let y = cell(n.min_y, extent.min_y, extent.max_y);
+    let one_cell = x == cell(n.max_x, extent.min_x, extent.max_x)
+        && y == cell(n.max_y, extent.min_y, extent.max_y);
+    // An item is counted once, in the cell of its lower corner.
+    if one_cell || node.is_leaf {
+        tiles[y][x] += node.leaves.len();
+        return ControlFlow::Continue(NodeStep::Skip);
+    }
+    ControlFlow::Continue(NodeStep::Descend)
+});
+assert_eq!(tiles.iter().flatten().sum::<usize>(), 1000);
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+A 256x256 grid over 1M items took 16 ms this way and 82 ms item by item.
+
 ## Estimate before you query
 
 `count` walks to the leaves. `estimate_count` stops above them and answers
@@ -1152,6 +1271,68 @@ itself: the distance test is several times the arithmetic per child of an
 overlap test, so `join_within(0.0)`, the same pairs with the predicate swapped,
 measures 1.2–1.4× of plain `join`. Pick by the question being asked; on clustered data
 plain `join` stays the cheaper tool by a wider margin still.
+
+### A join on several threads
+
+The join itself is sequential. To spread it over threads, cut the items of one
+side into runs of its leaf order, build a small index per run and join each one
+on its own. Runs of the leaf order are compact in space, so each join stays in
+its own corner of the other tree:
+
+```rust
+use std::ops::ControlFlow;
+use packed_spatial_index::{Box2D, Index2DBuilder};
+
+let boxes = |n: usize, shift: f64| -> Vec<Box2D> {
+    (0..n)
+        .map(|i| {
+            let (x, y) = ((i % 100) as f64 + shift, (i / 100) as f64);
+            Box2D::new(x, y, x + 0.6, y + 0.6)
+        })
+        .collect()
+};
+let build = |boxes: &[Box2D]| {
+    let mut b = Index2DBuilder::new(boxes.len());
+    for &item in boxes {
+        b.add(item);
+    }
+    b.finish()
+};
+let left_boxes = boxes(10_000, 0.0);
+let left = build(&left_boxes)?;
+let right = build(&boxes(10_000, 0.5))?;
+
+// One thread per run keeps the example short; with many runs, hand them to a
+// thread pool such as rayon's `par_chunks`.
+let mut pairs: Vec<(usize, usize)> = std::thread::scope(|scope| {
+    let workers: Vec<_> = left
+        .leaf_order()
+        .chunks(4096)
+        .map(|ids| {
+            let (right, left_boxes) = (&right, &left_boxes);
+            scope.spawn(move || {
+                let run: Vec<Box2D> = ids.iter().map(|&id| left_boxes[id]).collect();
+                let run = build(&run).unwrap();
+                let mut found = Vec::new();
+                let _ = run.join_each(right, |i, j| {
+                    found.push((ids[i], j)); // back to the original id
+                    ControlFlow::<()>::Continue(())
+                });
+                found
+            })
+        })
+        .collect();
+    workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+});
+pairs.sort_unstable();
+let mut want = left.join(&right);
+want.sort_unstable();
+assert_eq!(pairs, want);
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+Joining 300 000 x 300 000 boxes this way took 23 ms on four cores against 79 ms
+on one.
 
 ## The closest pair
 

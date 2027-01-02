@@ -344,6 +344,45 @@ use it with the same artifact. Ranks differ from item ids. The second call
 visits distinct ranks in ascending order. Each call has its own budget
 under `StreamLimits` (`open_with_limits` / `open_with_limits_async`).
 
+To stop a payload scan early, split it the same way: collect the leaf ranks with
+an empty prefix, which reads no bodies, then fetch the bodies in batches until
+you have enough.
+
+```rust
+# #[cfg(feature = "stream")]
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use packed_spatial_index::{Box2D, Index2DBuilder, SliceReader, StreamIndex2D};
+
+let mut builder = Index2DBuilder::new(1000);
+for i in 0..1000 {
+    builder.add(Box2D::new(i as f64, 0.0, i as f64 + 0.5, 1.0));
+}
+let blobs: Vec<String> = (0..1000).map(|i| format!("record {i}")).collect();
+let bytes = builder.finish()?.to_bytes_with_payloads(&blobs)?;
+let stream = StreamIndex2D::open(SliceReader::new(bytes))?;
+
+let mut ranks = Vec::new();
+let window = Box2D::new(0.0, 0.0, 900.0, 1.0);
+stream.search_payload_prefixes_each(window, 0, |hit| ranks.push(hit.leaf_rank))?;
+
+let mut found = Vec::new();
+for batch in ranks.chunks(64) {
+    stream.payloads_at_ranks_each(batch, |_, blob| {
+        if blob.ends_with(b"7") {
+            found.push(blob.to_vec());
+        }
+    })?;
+    if found.len() >= 5 {
+        break;
+    }
+}
+assert!(found.len() >= 5 && found.len() < 64);
+# Ok(())
+# }
+# #[cfg(not(feature = "stream"))]
+# fn main() {}
+```
+
 For a remote-tuned layout, `to_bytes_interleaved` stores each node's box and child
 pointer together, so a level costs one fetch instead of two *dependent* ones: in
 the default layout the survivors' indices cannot be requested until the box tests

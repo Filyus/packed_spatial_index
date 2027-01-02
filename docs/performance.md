@@ -1373,6 +1373,14 @@ Performance-related code lives under `benches`:
 The local tools use the hidden `bench-internals` feature and are excluded from
 the published crate.
 
+CI runs every bench once to catch the ones that stop building, panic or
+disagree on a result; its timings mean nothing. The same pass locally takes
+about a minute after the build:
+
+```bash
+PAIRED_ROUNDS=1 PAIRED_REPS=1 PAIRED_SETTLE_US=0 cargo bench --all-features -- --test
+```
+
 ```bash
 cargo run --release --manifest-path benches/tools/Cargo.toml --bin sortkey_quality_2d
 cargo run --release --manifest-path benches/tools/Cargo.toml --bin node_size_3d

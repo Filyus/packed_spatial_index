@@ -94,6 +94,31 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # Runs every bench once on minimal settings, for its asserts rather than its
+  # timings: the arms of a comparison must agree on the result, and a bench that
+  # no longer builds or panics should fail here, not at the next measurement.
+  # One timed repetition on a shared runner says nothing about speed.
+  bench-smoke:
+    name: bench smoke run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: bench-smoke
+      - name: Run every bench once
+        # `--test` makes the criterion benches run each case a single time; the
+        # paired ones ignore it and read the variables.
+        run: cargo bench --all-features -- --test
+        env:
+          PAIRED_ROUNDS: 1
+          PAIRED_REPS: 1
+          PAIRED_SETTLE_US: 0
+
   msrv:
     name: msrv
     runs-on: ubuntu-latest

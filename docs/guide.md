@@ -20,7 +20,7 @@ the method for each need; the notes after it explain the reasoning.
 | To classify hits without re-testing items from covered subtrees | `search_region_each_covered(region, \|id, covered\|)` — passes `covered = true` when an ancestor node already passed `contains_box` | calling `region.contains_box` on every yielded item |
 | Exact `count` / `sum` / `min` / `max` / `mask` over a box or region | `aggregate(box)` / `aggregate_region(region)` on any `f64` or `f32` index built with `aggregate_scalar` / `aggregate_mask` — folds covered subtrees in O(1) | `search` followed by a manual fold |
 | To prune or bulk-accept subtrees by both bounds and scalar/mask attributes | `search_with_aggregates_each(\|bounds, agg\| -> NodeDecision, \|id, covered\|)` on any `f64` or `f32` index with aggregates (`Prune` / `Descend` / `AcceptAll`) | spatial `search` followed by per-item attribute filtering |
-| To take whole subtrees as one unit — one prebuilt stand-in per group, one run of records | `visit_nodes(\|node\| -> NodeStep)` on `Index3D` / `Index3DView` — each node with its box and leaf-rank range, no aggregate columns needed; see [Taking a subtree by its leaf range](#taking-a-subtree-by-its-leaf-range) | storing ranks in `aggregate_scalar` to rebuild the range from a node's min |
+| To take whole subtrees as one unit — one prebuilt stand-in per group, one run of records | `visit_nodes(\|node\| -> NodeStep)` on the `f64` owned indexes and views (`Index2D` / `Index3D`, `Index2DView` / `Index3DView`) — each node with its box and leaf-rank range, no aggregate columns needed; see [Taking a subtree by its leaf range](#taking-a-subtree-by-its-leaf-range) | storing ranks in `aggregate_scalar` to rebuild the range from a node's min |
 | To fold or aggregate hits (sum, min, push elsewhere) | `visit(query, ..)` | `search` followed by a loop |
 | The *k* nearest to a point | `neighbors` / `neighbors_within` / `neighbors_into` / `neighbors_with` / `neighbors_each` / `neighbors_each_with` — same alloc-vs-buffer choice as above. `neighbors_within` adds a distance cap to the *k*; when there is no *k*, use `search_within` below, which skips the heap and the sort | sorting search results by distance |
 | The *k* nearest under my own distance (lon/lat, weighted, …) | `neighbors_metric(..)` with a `\|box\| -> f64` lower bound — `haversine_distance_2d` ships for geographic data | — |
@@ -859,9 +859,9 @@ A few patterns that work well in practice:
 
 Sometimes a whole subtree should be handled without listing its items: a far
 group drawn as one prebuilt stand-in, or records stored in leaf order read as
-one run. `visit_nodes` on `Index3D` and `Index3DView` shows each node with its
-box and the half-open range of leaf ranks under it, and the visitor answers
-`NodeStep::Descend` or `NodeStep::Skip`:
+one run. `visit_nodes` on `Index2D`, `Index3D` and their views shows each node
+with its box and the half-open range of leaf ranks under it, and the visitor
+answers `NodeStep::Descend` or `NodeStep::Skip`:
 
 ```rust
 use std::ops::ControlFlow;

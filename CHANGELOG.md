@@ -35,12 +35,12 @@ All notable changes to this crate are documented here.
   matching the scalar `f64` frontends.
 
 - **Node-by-node traversal with leaf ranges.** Added `visit_nodes` and
-  `visit_nodes_with_aggregates` to `Index3D` and `Index3DView`. The visitor
-  gets each node's box, its half-open range of leaf ranks and whether it is an
-  item (`TreeNode`), and returns `NodeStep::Descend` or `NodeStep::Skip`, so a
-  subtree can be handled as one unit without listing its items. Needs no
-  aggregate columns. Added `Index3DView::leaf_ids` to turn leaf ranks into item
-  ids.
+  `visit_nodes_with_aggregates` to `Index2D`, `Index3D`, `Index2DView` and
+  `Index3DView`. The visitor gets each node's box, its half-open range of leaf
+  ranks and whether it is an item (`TreeNode`), and returns `NodeStep::Descend`
+  or `NodeStep::Skip`, so a subtree can be handled as one unit without listing
+  its items. Needs no aggregate columns. Added `leaf_ids` to `Index2DView` and
+  `Index3DView` to turn leaf ranks into item ids.
 
 - Raycasts preserve nonzero directions whose reciprocals overflow, including
   when a ray starts on a box face. SIMD views honor a zero cutoff in closest-hit

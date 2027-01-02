@@ -36,6 +36,7 @@ use crate::neighbors::{
     ExactNeighborState, NeighborNodeState, NeighborQuery2D, NeighborState, NeighborWorkspace,
     best_first, metric_knn,
 };
+use crate::nodes::visit_nodes_core;
 use crate::ordered::{collect_ordered, search_ordered_each};
 use crate::persistence::{
     LoadError, ParsedPayload, PayloadError, build_id_to_leaf, declares_records, parse_aggregates,
@@ -1622,6 +1623,76 @@ impl Index2D {
         ))
     }
 
+    /// Walk the tree node by node, each with its box and the range of leaf
+    /// ranks under it.
+    ///
+    /// `visitor` sees the root first and decides at every node:
+    /// [`NodeStep::Descend`](crate::NodeStep::Descend) visits its children,
+    /// [`NodeStep::Skip`](crate::NodeStep::Skip) steps over the whole subtree,
+    /// and [`ControlFlow::Break`] ends the walk. The range
+    /// [`leaves`](crate::TreeNode::leaves) addresses the subtree's items in
+    /// [`leaf_order`](Self::leaf_order), so a subtree can be handled in one
+    /// step (drawn as one prebuilt stand-in, read as one run of records in leaf
+    /// order) and then skipped without touching its items.
+    ///
+    /// Unlike [`search_with_aggregates_each`](Self::search_with_aggregates_each)
+    /// this needs no aggregate columns. To also read them, see
+    /// [`visit_nodes_with_aggregates`](Self::visit_nodes_with_aggregates).
+    ///
+    /// A node comes before its children and siblings come in ascending leaf
+    /// rank, so the ranges of the nodes not descended into are disjoint,
+    /// ascending and together cover every item. Ranks belong to one built
+    /// index; a rebuild may order items differently.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::ops::ControlFlow;
+    /// use packed_spatial_index::{Box2D, Index2DBuilder, NodeStep};
+    ///
+    /// let mut builder = Index2DBuilder::new(64).node_size(4);
+    /// for i in 0..64 {
+    ///     let x = i as f64;
+    ///     builder.add(Box2D::new(x, 0.0, x + 0.5, 1.0));
+    /// }
+    /// let index = builder.finish()?;
+    ///
+    /// // Replace whole groups past x = 32 and list the items before it.
+    /// let (mut groups, mut items) = (Vec::new(), Vec::new());
+    /// let _: ControlFlow<()> = index.visit_nodes(|node| {
+    ///     if node.is_leaf {
+    ///         items.push(index.leaf_order()[node.leaves.start]);
+    ///     } else if node.bounds.min_x >= 32.0 {
+    ///         groups.push(node.leaves);
+    ///         return ControlFlow::Continue(NodeStep::Skip);
+    ///     }
+    ///     ControlFlow::Continue(NodeStep::Descend)
+    /// });
+    /// let grouped: usize = groups.iter().map(|g| g.len()).sum();
+    /// assert_eq!(grouped + items.len(), 64);
+    /// assert!(groups.len() < grouped);
+    /// # Ok::<(), packed_spatial_index::BuildError>(())
+    /// ```
+    pub fn visit_nodes<B, F>(&self, mut visitor: F) -> ControlFlow<B>
+    where
+        F: FnMut(crate::TreeNode<Box2D>) -> ControlFlow<B, crate::NodeStep>,
+    {
+        visit_nodes_core(self, |node, _| visitor(node))
+    }
+
+    /// [`visit_nodes`](Self::visit_nodes) with each node's stored
+    /// [`Aggregate`] as well. Returns `None` if this index was built without
+    /// aggregates.
+    pub fn visit_nodes_with_aggregates<B, F>(&self, visitor: F) -> Option<ControlFlow<B>>
+    where
+        F: FnMut(crate::TreeNode<Box2D>, Aggregate) -> ControlFlow<B, crate::NodeStep>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::visit_nodes_with_aggregates_core(
+            self, agg, visitor,
+        ))
+    }
+
     /// Return every unordered pair of distinct items within this index whose
     /// boxes lie within `max_distance` of each other, each pair exactly once. See
     /// [`Index2D::join_within`] for the distance semantics and
@@ -2595,6 +2666,48 @@ impl<'a> Index2DView<'a> {
         Some(crate::aggregates::search_with_aggregates_each_core(
             self, agg, decide, visitor,
         ))
+    }
+
+    /// Walk the tree node by node, each with its box and the range of leaf
+    /// ranks under it. See [`Index2D::visit_nodes`]; turn ranks into item ids
+    /// with [`leaf_ids`](Self::leaf_ids).
+    pub fn visit_nodes<B, F>(&self, mut visitor: F) -> ControlFlow<B>
+    where
+        F: FnMut(crate::TreeNode<Box2D>) -> ControlFlow<B, crate::NodeStep>,
+    {
+        visit_nodes_core(self, |node, _| visitor(node))
+    }
+
+    /// [`visit_nodes`](Self::visit_nodes) with each node's stored
+    /// [`Aggregate`] as well. Returns `None` when the file carries no `AGGR`
+    /// chunk.
+    pub fn visit_nodes_with_aggregates<B, F>(&self, visitor: F) -> Option<ControlFlow<B>>
+    where
+        F: FnMut(crate::TreeNode<Box2D>, Aggregate) -> ControlFlow<B, crate::NodeStep>,
+    {
+        let agg = self.aggregates.as_ref()?;
+        Some(crate::aggregates::visit_nodes_with_aggregates_core(
+            self, agg, visitor,
+        ))
+    }
+
+    /// The item ids at a range of leaf ranks, read from the bytes: what
+    /// slicing [`Index2D::leaf_order`] gives on an owned index.
+    ///
+    /// # Panics
+    ///
+    /// If the range is decreasing or ends past
+    /// [`num_items`](Self::num_items).
+    pub fn leaf_ids(
+        &self,
+        ranks: std::ops::Range<usize>,
+    ) -> impl ExactSizeIterator<Item = usize> + '_ {
+        assert!(
+            ranks.start <= ranks.end && ranks.end <= self.num_items,
+            "leaf ranks {ranks:?} out of range for {} items",
+            self.num_items
+        );
+        ranks.map(|rank| self.index_at_unchecked(rank))
     }
 
     /// Whether this view's bytes carry a payload section.

@@ -9,10 +9,13 @@ use crate::traversal::ScratchStack;
 use crate::tree_access::TreeAccess;
 
 /// One node of a packed tree, as handed to
+/// [`Index2D::visit_nodes`](crate::Index2D::visit_nodes) and
 /// [`Index3D::visit_nodes`](crate::Index3D::visit_nodes).
 ///
-/// `B` is the box type of the index, [`Box3D`](crate::Box3D) for
-/// [`Index3D`](crate::Index3D) and [`Index3DView`](crate::Index3DView).
+/// `B` is the box type of the index: [`Box2D`](crate::Box2D) for
+/// [`Index2D`](crate::Index2D) and [`Index2DView`](crate::Index2DView),
+/// [`Box3D`](crate::Box3D) for [`Index3D`](crate::Index3D) and
+/// [`Index3DView`](crate::Index3DView).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TreeNode<B> {
@@ -20,7 +23,7 @@ pub struct TreeNode<B> {
     /// leaf.
     pub bounds: B,
     /// Half-open range of leaf ranks under the node: positions in
-    /// [`leaf_order`](crate::Index3D::leaf_order). Never empty.
+    /// [`leaf_order`](crate::Index2D::leaf_order). Never empty.
     pub leaves: Range<usize>,
     /// Whether this is an item rather than an internal node. The length of
     /// `leaves` does not tell them apart: the last node of a level can hold a
@@ -29,6 +32,7 @@ pub struct TreeNode<B> {
 }
 
 /// What a node visitor wants done with the subtree it was just shown. See
+/// [`Index2D::visit_nodes`](crate::Index2D::visit_nodes) and
 /// [`Index3D::visit_nodes`](crate::Index3D::visit_nodes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeStep {

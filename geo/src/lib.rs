@@ -99,6 +99,8 @@ pub use geo_types;
 // adding `packed_spatial_index` as a second direct dependency.
 #[cfg(feature = "async")]
 pub use packed_spatial_index::AsyncRangeReader;
+#[cfg(any(unix, windows))]
+pub use packed_spatial_index::FileReader;
 pub use packed_spatial_index::{
     Box2D, Box3D, ClipSpaceZ, EARTH_RADIUS_M, Estimate, FileMetadata, Frustum3D, Index2D,
     Index2DF32, Index3D, Index3DF32, Point2D, Point3D, RangeReader, Ray2D, Ray3D, SliceReader,

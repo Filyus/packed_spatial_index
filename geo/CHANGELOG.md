@@ -14,6 +14,8 @@ All notable changes to `packed_spatial_index_geo` are documented here.
   `GeoQuery2D::SphericalRadius`, and `GeoIndex3DF32::search_feature_refs`
   accepts `GeoQuery3D::Frustum3D`, using core `search_region` as a conservative
   superset.
+- `FileReader` is now re-exported, so an artifact on disk can be opened without
+  a direct dependency on `packed_spatial_index`.
 
 ## [0.34.3](https://github.com/Filyus/packed_spatial_index/compare/psi-geo-v0.34.2...psi-geo-v0.34.3) - 2026-12-04
 

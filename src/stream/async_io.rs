@@ -331,15 +331,17 @@ impl<R: AsyncRangeReader> StreamCore<R> {
 
     /// Descend the tree level by level via [`TraverseMachine`], returning the
     /// surviving leaf positions and gathered index bytes, or `None` if empty.
-    async fn traverse_leaves_async<O>(
+    async fn traverse_leaves_async<O, C>(
         &self,
         overlaps: O,
+        contains: C,
         budget: &mut Budget,
     ) -> Result<Option<(Vec<usize>, Vec<u8>)>, StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
     {
-        let mut machine = TraverseMachine::new(self, overlaps);
+        let mut machine = TraverseMachine::new(self, overlaps, contains);
         let found = loop {
             match machine.step()? {
                 TraverseStep::Gather(batch) => self.run_gather_async(batch, budget).await?,
@@ -354,34 +356,42 @@ impl<R: AsyncRangeReader> StreamCore<R> {
     }
 
     /// Async counterpart of [`visit_ids`](StreamCore::visit_ids).
-    pub(crate) async fn visit_ids_async<O, F>(
+    pub(crate) async fn visit_ids_async<O, C, F>(
         &self,
         overlaps: O,
+        contains: C,
         emit: F,
     ) -> Result<(), StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(usize),
     {
         let mut budget = Budget::new(self.limits);
-        let Some((survivors, indices)) = self.traverse_leaves_async(overlaps, &mut budget).await?
+        let Some((survivors, indices)) = self
+            .traverse_leaves_async(overlaps, contains, &mut budget)
+            .await?
         else {
             return Ok(());
         };
         emit_leaf_ids(&survivors, &indices, self.num_items, &mut budget, emit)
     }
 
-    pub(crate) async fn try_visit_ids_async<B, O, F>(
+    pub(crate) async fn try_visit_ids_async<B, O, C, F>(
         &self,
         overlaps: O,
+        contains: C,
         emit: F,
     ) -> Result<ControlFlow<B>, StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(usize) -> ControlFlow<B>,
     {
         let mut budget = Budget::new(self.limits);
-        let Some((survivors, indices)) = self.traverse_leaves_async(overlaps, &mut budget).await?
+        let Some((survivors, indices)) = self
+            .traverse_leaves_async(overlaps, contains, &mut budget)
+            .await?
         else {
             return Ok(ControlFlow::Continue(()));
         };
@@ -389,18 +399,22 @@ impl<R: AsyncRangeReader> StreamCore<R> {
     }
 
     /// Async counterpart of [`search_payloads_each`](StreamCore::search_payloads_each).
-    pub(crate) async fn search_payloads_each_async<O, F>(
+    pub(crate) async fn search_payloads_each_async<O, C, F>(
         &self,
         overlaps: O,
+        contains: C,
         emit: F,
     ) -> Result<(), StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(usize, &[u8]),
     {
         let section = self.payload.as_ref().ok_or(StreamError::NoPayload)?;
         let mut budget = Budget::new(self.limits);
-        let Some((survivors, indices)) = self.traverse_leaves_async(overlaps, &mut budget).await?
+        let Some((survivors, indices)) = self
+            .traverse_leaves_async(overlaps, contains, &mut budget)
+            .await?
         else {
             return Ok(());
         };
@@ -415,19 +429,23 @@ impl<R: AsyncRangeReader> StreamCore<R> {
         self.run_waves_async(machine, &mut budget, emit).await
     }
 
-    async fn visit_payload_prefixes_async<O, F>(
+    async fn visit_payload_prefixes_async<O, C, F>(
         &self,
         overlaps: O,
+        contains: C,
         prefix_len: usize,
         emit: F,
     ) -> Result<(), StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(PayloadPrefix<'_>),
     {
         let section = self.payload.as_ref().ok_or(StreamError::NoPayload)?;
         let mut budget = Budget::new(self.limits);
-        let Some((survivors, indices)) = self.traverse_leaves_async(overlaps, &mut budget).await?
+        let Some((survivors, indices)) = self
+            .traverse_leaves_async(overlaps, contains, &mut budget)
+            .await?
         else {
             return Ok(());
         };
@@ -510,7 +528,11 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
     pub async fn search_async(&self, query: Box2D) -> Result<Vec<usize>, StreamError> {
         let mut out = Vec::new();
         self.core
-            .visit_ids_async(|r| parse_box2d(r).overlaps(query), |id| out.push(id))
+            .visit_ids_async(
+                |r| parse_box2d(r).overlaps(query),
+                |r| query.contains(parse_box2d(r)),
+                |id| out.push(id),
+            )
             .await?;
         Ok(out)
     }
@@ -549,6 +571,7 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
         self.core
             .search_payloads_each_async(
                 |r| parse_box2d(r).overlaps(query),
+                |r| query.contains(parse_box2d(r)),
                 |id, blob| out.push((id, blob.to_vec())),
             )
             .await?;
@@ -563,7 +586,11 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
         F: FnMut(usize),
     {
         self.core
-            .visit_ids_async(|r| query.overlaps_box(parse_box2d(r)), visitor)
+            .visit_ids_async(
+                |r| query.overlaps_box(parse_box2d(r)),
+                |r| query.contains_box(parse_box2d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -583,7 +610,11 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| query.overlaps_box(parse_box2d(r)), visitor)
+            .try_visit_ids_async(
+                |r| query.overlaps_box(parse_box2d(r)),
+                |r| query.contains_box(parse_box2d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -602,7 +633,11 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| parse_box2d(r).overlaps(query), visitor)
+            .try_visit_ids_async(
+                |r| parse_box2d(r).overlaps(query),
+                |r| query.contains(parse_box2d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -636,7 +671,11 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
         F: FnMut(usize, &[u8]),
     {
         self.core
-            .search_payloads_each_async(|r| query.overlaps_box(parse_box2d(r)), visitor)
+            .search_payloads_each_async(
+                |r| query.overlaps_box(parse_box2d(r)),
+                |r| query.contains_box(parse_box2d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -662,6 +701,7 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| parse_box2d(record).overlaps(query),
+                |record| query.contains(parse_box2d(record)),
                 prefix_len,
                 visitor,
             )
@@ -682,6 +722,7 @@ impl<R: AsyncRangeReader> StreamIndex2D<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| query.overlaps_box(parse_box2d(record)),
+                |record| query.contains_box(parse_box2d(record)),
                 prefix_len,
                 visitor,
             )
@@ -728,7 +769,11 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
     pub async fn search_async(&self, query: Box3D) -> Result<Vec<usize>, StreamError> {
         let mut out = Vec::new();
         self.core
-            .visit_ids_async(|r| parse_box3d(r).overlaps(query), |id| out.push(id))
+            .visit_ids_async(
+                |r| parse_box3d(r).overlaps(query),
+                |r| query.contains(parse_box3d(r)),
+                |id| out.push(id),
+            )
             .await?;
         Ok(out)
     }
@@ -767,6 +812,7 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
         self.core
             .search_payloads_each_async(
                 |r| parse_box3d(r).overlaps(query),
+                |r| query.contains(parse_box3d(r)),
                 |id, blob| out.push((id, blob.to_vec())),
             )
             .await?;
@@ -781,7 +827,11 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
         F: FnMut(usize),
     {
         self.core
-            .visit_ids_async(|r| query.overlaps_box(parse_box3d(r)), visitor)
+            .visit_ids_async(
+                |r| query.overlaps_box(parse_box3d(r)),
+                |r| query.contains_box(parse_box3d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -801,7 +851,11 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| query.overlaps_box(parse_box3d(r)), visitor)
+            .try_visit_ids_async(
+                |r| query.overlaps_box(parse_box3d(r)),
+                |r| query.contains_box(parse_box3d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -820,7 +874,11 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| parse_box3d(r).overlaps(query), visitor)
+            .try_visit_ids_async(
+                |r| parse_box3d(r).overlaps(query),
+                |r| query.contains(parse_box3d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -854,7 +912,11 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
         F: FnMut(usize, &[u8]),
     {
         self.core
-            .search_payloads_each_async(|r| query.overlaps_box(parse_box3d(r)), visitor)
+            .search_payloads_each_async(
+                |r| query.overlaps_box(parse_box3d(r)),
+                |r| query.contains_box(parse_box3d(r)),
+                visitor,
+            )
             .await
     }
 
@@ -880,6 +942,7 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| parse_box3d(record).overlaps(query),
+                |record| query.contains(parse_box3d(record)),
                 prefix_len,
                 visitor,
             )
@@ -900,6 +963,7 @@ impl<R: AsyncRangeReader> StreamIndex3D<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| query.overlaps_box(parse_box3d(record)),
+                |record| query.contains_box(parse_box3d(record)),
                 prefix_len,
                 visitor,
             )
@@ -946,7 +1010,11 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
     pub async fn search_async(&self, query: Box2D) -> Result<Vec<usize>, StreamError> {
         let mut out = Vec::new();
         self.core
-            .visit_ids_async(|r| parse_box2d_f32(r).overlaps(query), |id| out.push(id))
+            .visit_ids_async(
+                |r| parse_box2d_f32(r).overlaps(query),
+                |r| query.contains(parse_box2d_f32(r)),
+                |id| out.push(id),
+            )
             .await?;
         Ok(out)
     }
@@ -985,6 +1053,7 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
         self.core
             .search_payloads_each_async(
                 |r| parse_box2d_f32(r).overlaps(query),
+                |r| query.contains(parse_box2d_f32(r)),
                 |id, blob| out.push((id, blob.to_vec())),
             )
             .await?;
@@ -999,7 +1068,11 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
         F: FnMut(usize),
     {
         self.core
-            .visit_ids_async(|r| query.overlaps_box(parse_box2d_f32(r)), visitor)
+            .visit_ids_async(
+                |r| query.overlaps_box(parse_box2d_f32(r)),
+                |r| query.contains_box(parse_box2d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1019,7 +1092,11 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| query.overlaps_box(parse_box2d_f32(r)), visitor)
+            .try_visit_ids_async(
+                |r| query.overlaps_box(parse_box2d_f32(r)),
+                |r| query.contains_box(parse_box2d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1038,7 +1115,11 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| parse_box2d_f32(r).overlaps(query), visitor)
+            .try_visit_ids_async(
+                |r| parse_box2d_f32(r).overlaps(query),
+                |r| query.contains(parse_box2d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1072,7 +1153,11 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
         F: FnMut(usize, &[u8]),
     {
         self.core
-            .search_payloads_each_async(|r| query.overlaps_box(parse_box2d_f32(r)), visitor)
+            .search_payloads_each_async(
+                |r| query.overlaps_box(parse_box2d_f32(r)),
+                |r| query.contains_box(parse_box2d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1098,6 +1183,7 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| parse_box2d_f32(record).overlaps(query),
+                |record| query.contains(parse_box2d_f32(record)),
                 prefix_len,
                 visitor,
             )
@@ -1118,6 +1204,7 @@ impl<R: AsyncRangeReader> StreamIndex2DF32<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| query.overlaps_box(parse_box2d_f32(record)),
+                |record| query.contains_box(parse_box2d_f32(record)),
                 prefix_len,
                 visitor,
             )
@@ -1164,7 +1251,11 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
     pub async fn search_async(&self, query: Box3D) -> Result<Vec<usize>, StreamError> {
         let mut out = Vec::new();
         self.core
-            .visit_ids_async(|r| parse_box3d_f32(r).overlaps(query), |id| out.push(id))
+            .visit_ids_async(
+                |r| parse_box3d_f32(r).overlaps(query),
+                |r| query.contains(parse_box3d_f32(r)),
+                |id| out.push(id),
+            )
             .await?;
         Ok(out)
     }
@@ -1203,6 +1294,7 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
         self.core
             .search_payloads_each_async(
                 |r| parse_box3d_f32(r).overlaps(query),
+                |r| query.contains(parse_box3d_f32(r)),
                 |id, blob| out.push((id, blob.to_vec())),
             )
             .await?;
@@ -1217,7 +1309,11 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
         F: FnMut(usize),
     {
         self.core
-            .visit_ids_async(|r| query.overlaps_box(parse_box3d_f32(r)), visitor)
+            .visit_ids_async(
+                |r| query.overlaps_box(parse_box3d_f32(r)),
+                |r| query.contains_box(parse_box3d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1237,7 +1333,11 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| query.overlaps_box(parse_box3d_f32(r)), visitor)
+            .try_visit_ids_async(
+                |r| query.overlaps_box(parse_box3d_f32(r)),
+                |r| query.contains_box(parse_box3d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1256,7 +1356,11 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
         F: FnMut(usize) -> ControlFlow<B>,
     {
         self.core
-            .try_visit_ids_async(|r| parse_box3d_f32(r).overlaps(query), visitor)
+            .try_visit_ids_async(
+                |r| parse_box3d_f32(r).overlaps(query),
+                |r| query.contains(parse_box3d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1290,7 +1394,11 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
         F: FnMut(usize, &[u8]),
     {
         self.core
-            .search_payloads_each_async(|r| query.overlaps_box(parse_box3d_f32(r)), visitor)
+            .search_payloads_each_async(
+                |r| query.overlaps_box(parse_box3d_f32(r)),
+                |r| query.contains_box(parse_box3d_f32(r)),
+                visitor,
+            )
             .await
     }
 
@@ -1316,6 +1424,7 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| parse_box3d_f32(record).overlaps(query),
+                |record| query.contains(parse_box3d_f32(record)),
                 prefix_len,
                 visitor,
             )
@@ -1336,6 +1445,7 @@ impl<R: AsyncRangeReader> StreamIndex3DF32<R> {
         self.core
             .visit_payload_prefixes_async(
                 |record| query.overlaps_box(parse_box3d_f32(record)),
+                |record| query.contains_box(parse_box3d_f32(record)),
                 prefix_len,
                 visitor,
             )

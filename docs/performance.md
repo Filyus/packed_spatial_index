@@ -580,6 +580,40 @@ depth, since a deeper tree holds larger fully contained subtrees, and a window
 too small to contain any whole node pays a containment test that skips nothing —
 the same trade the owned indexes make.
 
+### Streaming: covered subtrees
+
+The streaming reader takes the same shortcut, and there it saves I/O. Its
+traversal stops at a node the query contains, works out the leaf range from the
+node's rank and fetches only the ids. `benches/paired_stream_covered.rs` runs
+each query twice in one binary, once with `contains_box` hidden, over 1M uniform
+3D `f64` boxes. Reads and bytes are deterministic. Times are the median per-round
+ratio over an in-memory reader (Xeon at 2.3 GHz, a shared cloud VM, 11 rounds); a
+local file gives the same ratios within a few percent.
+
+| default layout | hits | tested: reads / MB | covered: reads / MB | time |
+| --- | ---: | ---: | ---: | ---: |
+| empty window | 0 | 1 / 0.00 | 1 / 0.00 | 0.99 |
+| 0.1% window | 1,002 | 32 / 0.12 | 32 / 0.12 | 0.97 |
+| 6.5% window | 65,621 | 204 / 5.81 | 280 / 3.20 | 0.59 |
+| 50% window | 502,339 | 1084 / 35.86 | 1220 / 14.14 | 0.35 |
+| whole extent | 1,000,000 | 4 / 59.50 | 669 / 12.06 | 0.26 |
+| slab frustum | 161,108 | 317 / 12.46 | 433 / 5.45 | — |
+
+The saving is smaller than the share of box tests skipped, because a covered
+group shorter than `coalesce_gap_bytes` is still read over. That knob also sets
+the trade between bytes and requests: with a 256 KiB gap the 6.5% window and the
+slab read exactly what they did before, and the whole extent takes 19 reads and
+29 MB.
+
+The interleaved layout gains little (0.92–1.06 of the time, 1–4% fewer bytes on
+wide windows). An id there sits in its box record, so only the boxes of skipped
+internal nodes are saved. The 0.1% window is the 1.06: it pays the containment
+tests, about 2 us, and covers nothing.
+
+```bash
+cargo bench --features stream --bench paired_stream_covered
+```
+
 ## SIMD search: one mask per node before dispatch
 
 `count_simd_impl` won by building one 64-bit mask for a whole internal node and
@@ -1356,6 +1390,8 @@ Benchmark coverage:
 - `persistence_knn2d_bench` / `persistence_knn3d_bench` cover scalar/SIMD
   persistence, loaded views, and KNN;
 - `raycast3d_bench` compares closest-hit raycast against the `bvh` crate;
+- `paired_stream_covered` counts reads and bytes of a streaming region query and
+  times it with and without taking covered subtrees whole;
 - `paired_find_switch` times the two child tests of the depth-first `any` /
   `first` descent and the shipped switch across the expected-hits range (the
   table in [Early exit: which descent](#early-exit-which-descent));

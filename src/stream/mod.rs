@@ -11,7 +11,8 @@
 //! prefetches the small upper levels of the tree (the "directory"). A range
 //! query then descends the tree level by level, fetching each level's boxes
 //! from the directory or in coalesced reads, so it touches only the lower levels
-//! and the few leaf runs the query actually overlaps. [`StreamIndex2D`] and
+//! and the few leaf runs the query actually overlaps. A subtree the query
+//! contains is taken whole: only its item ids are fetched. [`StreamIndex2D`] and
 //! [`StreamIndex3D`] expose `search` / `search_into` / `visit`, and — when the
 //! index carries a payload section — `search_payloads` / `search_payloads_each`, which
 //! also stream each matching item's stored blob (the payload is laid out in leaf
@@ -179,8 +180,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
     /// a corrupt index is reported as [`StreamError::Format`]. Items are yielded
     /// in tree-traversal order, which is not part of the API.
     pub fn visit<F: FnMut(usize)>(&self, query: Box2D, visitor: F) -> Result<(), StreamError> {
-        self.core
-            .visit_ids(|record| parse_box2d(record).overlaps(query), visitor)
+        self.core.visit_ids(
+            |record| parse_box2d(record).overlaps(query),
+            |record| query.contains(parse_box2d(record)),
+            visitor,
+        )
     }
 
     /// Like [`visit`](Self::visit), but supports early exit via
@@ -195,8 +199,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
         query: Box2D,
         visitor: F,
     ) -> Result<ControlFlow<B>, StreamError> {
-        self.core
-            .try_visit_ids(|record| parse_box2d(record).overlaps(query), visitor)
+        self.core.try_visit_ids(
+            |record| parse_box2d(record).overlaps(query),
+            |record| query.contains(parse_box2d(record)),
+            visitor,
+        )
     }
 
     /// Return the number of items overlapping `query`.
@@ -259,8 +266,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
         query: Box2D,
         visitor: F,
     ) -> Result<(), StreamError> {
-        self.core
-            .search_payloads_each(|record| parse_box2d(record).overlaps(query), visitor)
+        self.core.search_payloads_each(
+            |record| parse_box2d(record).overlaps(query),
+            |record| query.contains(parse_box2d(record)),
+            visitor,
+        )
     }
 
     /// Collect `(item index, payload blob)` for every item intersecting `query`.
@@ -283,8 +293,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
         Q: Overlaps2D,
         F: FnMut(usize),
     {
-        self.core
-            .visit_ids(|record| query.overlaps_box(parse_box2d(record)), visitor)
+        self.core.visit_ids(
+            |record| query.overlaps_box(parse_box2d(record)),
+            |record| query.contains_box(parse_box2d(record)),
+            visitor,
+        )
     }
 
     /// Like [`search_region_each`](Self::search_region_each), but supports
@@ -303,8 +316,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
         Q: Overlaps2D,
         F: FnMut(usize) -> ControlFlow<B>,
     {
-        self.core
-            .try_visit_ids(|record| query.overlaps_box(parse_box2d(record)), visitor)
+        self.core.try_visit_ids(
+            |record| query.overlaps_box(parse_box2d(record)),
+            |record| query.contains_box(parse_box2d(record)),
+            visitor,
+        )
     }
 
     /// Collect the indices of every item whose box overlaps the region `query`.
@@ -337,8 +353,11 @@ impl<R: RangeReader> StreamIndex2D<R> {
         Q: Overlaps2D,
         F: FnMut(usize, &[u8]),
     {
-        self.core
-            .search_payloads_each(|record| query.overlaps_box(parse_box2d(record)), visitor)
+        self.core.search_payloads_each(
+            |record| query.overlaps_box(parse_box2d(record)),
+            |record| query.contains_box(parse_box2d(record)),
+            visitor,
+        )
     }
 
     /// Collect `(item index, payload blob)` for every item whose box overlaps the
@@ -402,6 +421,7 @@ impl<R: RangeReader> StreamIndex2D<R> {
     ) -> Result<(), StreamError> {
         self.core.search_payload_prefixes_each(
             |record| parse_box2d(record).overlaps(query),
+            |record| query.contains(parse_box2d(record)),
             prefix_len,
             visitor,
         )
@@ -422,6 +442,7 @@ impl<R: RangeReader> StreamIndex2D<R> {
     {
         self.core.search_payload_prefixes_each(
             |record| query.overlaps_box(parse_box2d(record)),
+            |record| query.contains_box(parse_box2d(record)),
             prefix_len,
             visitor,
         )
@@ -541,8 +562,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
     /// Stream the indices of every item whose box intersects `query`, passing
     /// each to `visitor`. Fallible; see [`StreamIndex2D::visit`].
     pub fn visit<F: FnMut(usize)>(&self, query: Box3D, visitor: F) -> Result<(), StreamError> {
-        self.core
-            .visit_ids(|record| parse_box3d(record).overlaps(query), visitor)
+        self.core.visit_ids(
+            |record| parse_box3d(record).overlaps(query),
+            |record| query.contains(parse_box3d(record)),
+            visitor,
+        )
     }
 
     /// Like [`visit`](Self::visit), but supports early exit via
@@ -557,8 +581,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
         query: Box3D,
         visitor: F,
     ) -> Result<ControlFlow<B>, StreamError> {
-        self.core
-            .try_visit_ids(|record| parse_box3d(record).overlaps(query), visitor)
+        self.core.try_visit_ids(
+            |record| parse_box3d(record).overlaps(query),
+            |record| query.contains(parse_box3d(record)),
+            visitor,
+        )
     }
 
     /// Return the number of items overlapping `query`.
@@ -615,8 +642,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
         query: Box3D,
         visitor: F,
     ) -> Result<(), StreamError> {
-        self.core
-            .search_payloads_each(|record| parse_box3d(record).overlaps(query), visitor)
+        self.core.search_payloads_each(
+            |record| parse_box3d(record).overlaps(query),
+            |record| query.contains(parse_box3d(record)),
+            visitor,
+        )
     }
 
     /// Collect `(item index, payload blob)` for every item intersecting `query`.
@@ -634,8 +664,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
         Q: Overlaps3D,
         F: FnMut(usize),
     {
-        self.core
-            .visit_ids(|record| query.overlaps_box(parse_box3d(record)), visitor)
+        self.core.visit_ids(
+            |record| query.overlaps_box(parse_box3d(record)),
+            |record| query.contains_box(parse_box3d(record)),
+            visitor,
+        )
     }
 
     /// Like [`search_region_each`](Self::search_region_each), but supports
@@ -654,8 +687,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
         Q: Overlaps3D,
         F: FnMut(usize) -> ControlFlow<B>,
     {
-        self.core
-            .try_visit_ids(|record| query.overlaps_box(parse_box3d(record)), visitor)
+        self.core.try_visit_ids(
+            |record| query.overlaps_box(parse_box3d(record)),
+            |record| query.contains_box(parse_box3d(record)),
+            visitor,
+        )
     }
 
     /// Collect the indices of every item whose box overlaps the region `query`.
@@ -686,8 +722,11 @@ impl<R: RangeReader> StreamIndex3D<R> {
         Q: Overlaps3D,
         F: FnMut(usize, &[u8]),
     {
-        self.core
-            .search_payloads_each(|record| query.overlaps_box(parse_box3d(record)), visitor)
+        self.core.search_payloads_each(
+            |record| query.overlaps_box(parse_box3d(record)),
+            |record| query.contains_box(parse_box3d(record)),
+            visitor,
+        )
     }
 
     /// Collect `(item index, payload blob)` for every item whose box overlaps the
@@ -712,6 +751,7 @@ impl<R: RangeReader> StreamIndex3D<R> {
     ) -> Result<(), StreamError> {
         self.core.search_payload_prefixes_each(
             |record| parse_box3d(record).overlaps(query),
+            |record| query.contains(parse_box3d(record)),
             prefix_len,
             visitor,
         )
@@ -731,6 +771,7 @@ impl<R: RangeReader> StreamIndex3D<R> {
     {
         self.core.search_payload_prefixes_each(
             |record| query.overlaps_box(parse_box3d(record)),
+            |record| query.contains_box(parse_box3d(record)),
             prefix_len,
             visitor,
         )
@@ -872,8 +913,11 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
 
     /// Stream the indices of every item whose (rounded) box intersects `query`.
     pub fn visit<F: FnMut(usize)>(&self, query: Box2D, visitor: F) -> Result<(), StreamError> {
-        self.core
-            .visit_ids(|r| parse_box2d_f32(r).overlaps(query), visitor)
+        self.core.visit_ids(
+            |r| parse_box2d_f32(r).overlaps(query),
+            |r| query.contains(parse_box2d_f32(r)),
+            visitor,
+        )
     }
 
     /// Like [`visit`](Self::visit), but supports early exit via
@@ -888,8 +932,11 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
         query: Box2D,
         visitor: F,
     ) -> Result<ControlFlow<B>, StreamError> {
-        self.core
-            .try_visit_ids(|r| parse_box2d_f32(r).overlaps(query), visitor)
+        self.core.try_visit_ids(
+            |r| parse_box2d_f32(r).overlaps(query),
+            |r| query.contains(parse_box2d_f32(r)),
+            visitor,
+        )
     }
 
     /// Return the number of items overlapping `query`.
@@ -945,8 +992,11 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
         query: Box2D,
         visitor: F,
     ) -> Result<(), StreamError> {
-        self.core
-            .search_payloads_each(|r| parse_box2d_f32(r).overlaps(query), visitor)
+        self.core.search_payloads_each(
+            |r| parse_box2d_f32(r).overlaps(query),
+            |r| query.contains(parse_box2d_f32(r)),
+            visitor,
+        )
     }
 
     /// Collect `(item index, payload blob)` for every item intersecting `query`.
@@ -965,6 +1015,7 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
     {
         self.core.visit_ids(
             |record| query.overlaps_box(parse_box2d_f32(record)),
+            |record| query.contains_box(parse_box2d_f32(record)),
             visitor,
         )
     }
@@ -987,6 +1038,7 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
     {
         self.core.try_visit_ids(
             |record| query.overlaps_box(parse_box2d_f32(record)),
+            |record| query.contains_box(parse_box2d_f32(record)),
             visitor,
         )
     }
@@ -1021,6 +1073,7 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
     {
         self.core.search_payloads_each(
             |record| query.overlaps_box(parse_box2d_f32(record)),
+            |record| query.contains_box(parse_box2d_f32(record)),
             visitor,
         )
     }
@@ -1047,6 +1100,7 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
     ) -> Result<(), StreamError> {
         self.core.search_payload_prefixes_each(
             |record| parse_box2d_f32(record).overlaps(query),
+            |record| query.contains(parse_box2d_f32(record)),
             prefix_len,
             visitor,
         )
@@ -1066,6 +1120,7 @@ impl<R: RangeReader> StreamIndex2DF32<R> {
     {
         self.core.search_payload_prefixes_each(
             |record| query.overlaps_box(parse_box2d_f32(record)),
+            |record| query.contains_box(parse_box2d_f32(record)),
             prefix_len,
             visitor,
         )
@@ -1165,8 +1220,11 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
 
     /// Stream the indices of every item whose (rounded) box intersects `query`.
     pub fn visit<F: FnMut(usize)>(&self, query: Box3D, visitor: F) -> Result<(), StreamError> {
-        self.core
-            .visit_ids(|r| parse_box3d_f32(r).overlaps(query), visitor)
+        self.core.visit_ids(
+            |r| parse_box3d_f32(r).overlaps(query),
+            |r| query.contains(parse_box3d_f32(r)),
+            visitor,
+        )
     }
 
     /// Like [`visit`](Self::visit), but supports early exit via
@@ -1181,8 +1239,11 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
         query: Box3D,
         visitor: F,
     ) -> Result<ControlFlow<B>, StreamError> {
-        self.core
-            .try_visit_ids(|r| parse_box3d_f32(r).overlaps(query), visitor)
+        self.core.try_visit_ids(
+            |r| parse_box3d_f32(r).overlaps(query),
+            |r| query.contains(parse_box3d_f32(r)),
+            visitor,
+        )
     }
 
     /// Return the number of items overlapping `query`.
@@ -1238,8 +1299,11 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
         query: Box3D,
         visitor: F,
     ) -> Result<(), StreamError> {
-        self.core
-            .search_payloads_each(|r| parse_box3d_f32(r).overlaps(query), visitor)
+        self.core.search_payloads_each(
+            |r| parse_box3d_f32(r).overlaps(query),
+            |r| query.contains(parse_box3d_f32(r)),
+            visitor,
+        )
     }
 
     /// Collect `(item index, payload blob)` for every item intersecting `query`.
@@ -1258,6 +1322,7 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
     {
         self.core.visit_ids(
             |record| query.overlaps_box(parse_box3d_f32(record)),
+            |record| query.contains_box(parse_box3d_f32(record)),
             visitor,
         )
     }
@@ -1280,6 +1345,7 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
     {
         self.core.try_visit_ids(
             |record| query.overlaps_box(parse_box3d_f32(record)),
+            |record| query.contains_box(parse_box3d_f32(record)),
             visitor,
         )
     }
@@ -1314,6 +1380,7 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
     {
         self.core.search_payloads_each(
             |record| query.overlaps_box(parse_box3d_f32(record)),
+            |record| query.contains_box(parse_box3d_f32(record)),
             visitor,
         )
     }
@@ -1340,6 +1407,7 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
     ) -> Result<(), StreamError> {
         self.core.search_payload_prefixes_each(
             |record| parse_box3d_f32(record).overlaps(query),
+            |record| query.contains(parse_box3d_f32(record)),
             prefix_len,
             visitor,
         )
@@ -1359,6 +1427,7 @@ impl<R: RangeReader> StreamIndex3DF32<R> {
     {
         self.core.search_payload_prefixes_each(
             |record| query.overlaps_box(parse_box3d_f32(record)),
+            |record| query.contains_box(parse_box3d_f32(record)),
             prefix_len,
             visitor,
         )

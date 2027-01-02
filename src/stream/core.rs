@@ -442,9 +442,17 @@ pub(super) enum TraverseStep<'a> {
 }
 
 /// Sans-IO state machine for level-by-level tree descent to matching leaves.
-pub(super) struct TraverseMachine<'a, R, O> {
+///
+/// A node `contains` accepts leaves the descent there: rank arithmetic gives its
+/// leaf range, so nothing between it and its item ids is read or tested. The
+/// ids join the leaf level's own gather, which adds no dependent read.
+pub(super) struct TraverseMachine<'a, R, O, C> {
     core: &'a StreamCore<R>,
     overlaps: O,
+    contains: C,
+    /// Leaf ranges of accepted subtrees. Ascending and disjoint once the descent
+    /// reaches the leaf level.
+    covered: Vec<(usize, usize)>,
     frontier: Vec<usize>,
     level: usize,
     boxes: Vec<u8>,
@@ -453,11 +461,12 @@ pub(super) struct TraverseMachine<'a, R, O> {
     phase: DescentPhase,
 }
 
-impl<'a, R, O> TraverseMachine<'a, R, O>
+impl<'a, R, O, C> TraverseMachine<'a, R, O, C>
 where
     O: Fn(&[u8]) -> bool,
+    C: Fn(&[u8]) -> bool,
 {
-    pub(super) fn new(core: &'a StreamCore<R>, overlaps: O) -> Self {
+    pub(super) fn new(core: &'a StreamCore<R>, overlaps: O, contains: C) -> Self {
         let (frontier, level, phase) = if core.num_items == 0 {
             (Vec::new(), 0, DescentPhase::Done)
         } else {
@@ -470,6 +479,8 @@ where
         Self {
             core,
             overlaps,
+            contains,
+            covered: Vec::new(),
             frontier,
             level,
             boxes: Vec::new(),
@@ -490,6 +501,14 @@ where
         } else {
             loop {
                 if self.phase == DescentPhase::NeedBoxes {
+                    if self.level == 0 && !self.covered.is_empty() {
+                        normalize_ranges(&mut self.covered);
+                        // Interleaved ids sit inside the box records, so the
+                        // covered leaves are fetched along with the tested ones.
+                        if self.core.interleaved {
+                            self.frontier = merge_covered(&self.frontier, &self.covered);
+                        }
+                    }
                     let runs = plan_gather(
                         &self.frontier,
                         self.core.box0,
@@ -505,29 +524,66 @@ where
                     }
                 }
                 if self.phase == DescentPhase::BoxesReady {
+                    let level = self.level;
+                    let level_start = if level == 0 {
+                        0
+                    } else {
+                        self.core.level_bounds[level - 1]
+                    };
                     let box_stride = self.core.box_stride;
                     let record_len = self.core.record;
                     let interleaved = self.core.interleaved;
-                    let boxes = self.boxes.as_slice();
-                    let survivors = &mut self.survivors;
-                    let indices = &mut self.indices;
-                    let overlaps = &self.overlaps;
-                    survivors.clear();
-                    indices.clear();
+                    self.survivors.clear();
+                    self.indices.clear();
+                    let mut next_covered = 0;
                     for (i, &pos) in self.frontier.iter().enumerate() {
                         let slot = i * box_stride;
-                        if overlaps(&boxes[slot..slot + record_len]) {
-                            survivors.push(pos);
-                            // Interleaved: the index trails the box in the same record,
-                            // so no second gather is needed.
-                            if interleaved {
-                                indices.extend_from_slice(
-                                    &boxes[slot + record_len..slot + record_len + 8],
-                                );
+                        let record = &self.boxes[slot..slot + record_len];
+                        if level == 0 {
+                            while self.covered.get(next_covered).is_some_and(|r| r.1 <= pos) {
+                                next_covered += 1;
+                            }
+                            let accepted =
+                                self.covered.get(next_covered).is_some_and(|r| r.0 <= pos);
+                            if !accepted && !(self.overlaps)(record) {
+                                continue;
+                            }
+                        } else {
+                            if !(self.overlaps)(record) {
+                                continue;
+                            }
+                            if (self.contains)(record) {
+                                self.covered.push(subtree_leaf_range(
+                                    pos,
+                                    level,
+                                    level_start,
+                                    self.core.node_size,
+                                    self.core.num_items,
+                                ));
+                                continue;
                             }
                         }
+                        self.survivors.push(pos);
+                        // Interleaved: the index trails the box in the same record,
+                        // so no second gather is needed.
+                        if interleaved {
+                            self.indices.extend_from_slice(
+                                &self.boxes[slot + record_len..slot + record_len + 8],
+                            );
+                        }
+                    }
+                    if level == 0 && !interleaved && !self.covered.is_empty() {
+                        self.survivors = merge_covered(&self.survivors, &self.covered);
                     }
                     if self.survivors.is_empty() {
+                        if level > 0 && !self.covered.is_empty() {
+                            // Only accepted subtrees are left: go straight to
+                            // their leaves.
+                            self.frontier.clear();
+                            self.level = 0;
+                            self.phase = DescentPhase::NeedBoxes;
+                            continue;
+                        }
                         self.phase = DescentPhase::Done;
                         break TraverseAction::Empty;
                     }
@@ -577,6 +633,37 @@ where
             TraverseAction::Empty => TraverseStep::Empty,
         })
     }
+}
+
+/// Sort leaf ranges and fold overlapping or touching ones together. Ranges of a
+/// well-formed tree never overlap, but the child pointers that lead to them come
+/// from an unvalidated source.
+fn normalize_ranges(ranges: &mut Vec<(usize, usize)>) {
+    ranges.sort_unstable();
+    ranges.dedup_by(|next, kept| {
+        let joined = next.0 <= kept.1;
+        if joined {
+            kept.1 = kept.1.max(next.1);
+        }
+        joined
+    });
+}
+
+/// Union of ascending `positions` and the normalized `ranges`, ascending and
+/// without duplicates, as [`plan_gather`] requires.
+fn merge_covered(positions: &[usize], ranges: &[(usize, usize)]) -> Vec<usize> {
+    let covered: usize = ranges.iter().map(|&(start, end)| end - start).sum();
+    let mut out = Vec::with_capacity(positions.len() + covered);
+    let mut rest = positions;
+    for &(start, end) in ranges {
+        let before = rest.partition_point(|&pos| pos < start);
+        out.extend_from_slice(&rest[..before]);
+        out.extend(start..end);
+        rest = &rest[before..];
+        rest = &rest[rest.partition_point(|&pos| pos < end)..];
+    }
+    out.extend_from_slice(rest);
+    out
 }
 
 /// Validate gathered leaf insertion ids and emit each while charging `budget`.
@@ -775,26 +862,33 @@ impl<R: RangeReader> StreamCore<R> {
     /// Descend the tree level by level via [`TraverseMachine`], calling `leaf`
     /// once at the leaf level with the surviving leaf positions (sorted) and
     /// their gathered index bytes (the insertion ids, in the same order).
-    fn traverse<O, L>(&self, overlaps: O, leaf: L) -> Result<(), StreamError>
+    fn traverse<O, C, L>(&self, overlaps: O, contains: C, leaf: L) -> Result<(), StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         L: FnOnce(&[usize], &[u8], &mut Budget) -> Result<(), StreamError>,
     {
-        let _ = self.traverse_try(overlaps, |survivors, indices, budget| {
+        let _ = self.traverse_try(overlaps, contains, |survivors, indices, budget| {
             leaf(survivors, indices, budget)?;
             Ok(ControlFlow::<()>::Continue(()))
         })?;
         Ok(())
     }
 
-    fn traverse_try<B, O, L>(&self, overlaps: O, leaf: L) -> Result<ControlFlow<B>, StreamError>
+    fn traverse_try<B, O, C, L>(
+        &self,
+        overlaps: O,
+        contains: C,
+        leaf: L,
+    ) -> Result<ControlFlow<B>, StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         L: FnOnce(&[usize], &[u8], &mut Budget) -> Result<ControlFlow<B>, StreamError>,
     {
         let mut budget = Budget::new(self.limits);
         let mut scratch = Vec::new();
-        let mut machine = TraverseMachine::new(self, overlaps);
+        let mut machine = TraverseMachine::new(self, overlaps, contains);
         let found = loop {
             match machine.step()? {
                 TraverseStep::Gather(batch) => {
@@ -841,26 +935,34 @@ impl<R: RangeReader> StreamCore<R> {
     }
 
     /// Visit the insertion id of every leaf whose box satisfies `overlaps`.
-    pub(crate) fn visit_ids<O, F>(&self, overlaps: O, visit: F) -> Result<(), StreamError>
+    pub(crate) fn visit_ids<O, C, F>(
+        &self,
+        overlaps: O,
+        contains: C,
+        visit: F,
+    ) -> Result<(), StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(usize),
     {
-        self.traverse(overlaps, |survivors, indices, budget| {
+        self.traverse(overlaps, contains, |survivors, indices, budget| {
             emit_leaf_ids(survivors, indices, self.num_items, budget, visit)
         })
     }
 
-    pub(crate) fn try_visit_ids<B, O, F>(
+    pub(crate) fn try_visit_ids<B, O, C, F>(
         &self,
         overlaps: O,
+        contains: C,
         visit: F,
     ) -> Result<ControlFlow<B>, StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(usize) -> ControlFlow<B>,
     {
-        self.traverse_try(overlaps, |survivors, indices, budget| {
+        self.traverse_try(overlaps, contains, |survivors, indices, budget| {
             emit_leaf_ids_try(survivors, indices, self.num_items, budget, visit)
         })
     }
@@ -868,14 +970,20 @@ impl<R: RangeReader> StreamCore<R> {
     /// Visit `(insertion id, payload blob)` for every leaf whose box satisfies
     /// `overlaps`, streaming the payload section in leaf order during the leaf
     /// pass so the offset table and blobs are read in coalesced runs.
-    pub(crate) fn search_payloads_each<O, F>(&self, overlaps: O, emit: F) -> Result<(), StreamError>
+    pub(crate) fn search_payloads_each<O, C, F>(
+        &self,
+        overlaps: O,
+        contains: C,
+        emit: F,
+    ) -> Result<(), StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(usize, &[u8]),
     {
         let section = self.payload.as_ref().ok_or(StreamError::NoPayload)?;
         let coalesce_gap = self.coalesce_gap();
-        self.traverse(overlaps, |survivors, indices, budget| {
+        self.traverse(overlaps, contains, |survivors, indices, budget| {
             let machine = PayloadsMachine::new(
                 section,
                 survivors,
@@ -893,20 +1001,22 @@ impl<R: RangeReader> StreamCore<R> {
     /// first `prefix_len` bytes — without reading payload bodies past the
     /// prefix. Lengths come from the offset table (or the fixed stride), so a
     /// variable-width payload's body bytes beyond the prefix are never fetched.
-    pub(crate) fn search_payload_prefixes_each<O, F>(
+    pub(crate) fn search_payload_prefixes_each<O, C, F>(
         &self,
         overlaps: O,
+        contains: C,
         prefix_len: usize,
         emit: F,
     ) -> Result<(), StreamError>
     where
         O: Fn(&[u8]) -> bool,
+        C: Fn(&[u8]) -> bool,
         F: FnMut(PayloadPrefix<'_>),
     {
         let section = self.payload.as_ref().ok_or(StreamError::NoPayload)?;
         let coalesce_gap = self.coalesce_gap();
         let prefix_coalesce_gap = self.prefix_coalesce_gap(prefix_len);
-        self.traverse(overlaps, |survivors, indices, budget| {
+        self.traverse(overlaps, contains, |survivors, indices, budget| {
             let machine = PrefixesMachine::new(
                 section,
                 self.prefix.as_ref(),

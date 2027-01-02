@@ -349,8 +349,22 @@ pointer together, so a level costs one fetch instead of two *dependent* ones: in
 the default layout the survivors' indices cannot be requested until the box tests
 have picked them. Reads within one fetch go out concurrently, so this halves the
 round-trip depth rather than the read count — measured on a 1M-item index and a
-160k-hit query, 313 reads in 4 dependent waves against 340 reads in 2. It is a
-win on a remote source and nothing on a local file.
+160k-hit query, 433 reads in 4 dependent waves against 364 reads in 2. It is a
+win on a remote source and nothing on a local file. It costs bytes on wide
+queries (11.6 MB against 5.4 MB here): the ids share records with the boxes, so
+the shortcut below cannot fetch one without the other.
+
+**Covered subtrees.** When the query's `contains_box` accepts a node, the reader
+takes the whole subtree by its leaf range and fetches only the item ids, not the
+boxes below the node. Box queries and the built-in regions do this; a region of
+your own does once it implements `contains_box`. On 1M 3D boxes a window with
+half the items reads 14.1 MB instead of 35.9 MB, and one with 65k hits 3.2 MB
+instead of 5.8 MB ([table](performance.md#streaming-covered-subtrees)). Narrow
+queries cover no subtree and read what they always did. Skipping boxes splits
+some long runs, so a wide query may issue **more** reads than without it (1084 to
+1220 for the half window, 4 to 669 for the whole extent), in the same number of
+dependent waves. If requests cost you more than bytes, or `max_reads` is tight,
+raise `coalesce_gap_bytes`: at 256 KiB the whole extent is 19 reads.
 
 **Cold open.** `open` starts with one speculative read of the file's head
 (`StreamLimits::open_head_bytes`, 16 KiB by default). That holds the superblock,

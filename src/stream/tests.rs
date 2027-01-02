@@ -770,9 +770,55 @@ fn corrupt_internal_pointer_is_rejected_not_misread() {
     let off = idx0 + num_items * 8;
     bytes[off..off + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     let stream = open_slice(bytes);
-    match stream.search(Box2D::new(-1.0, -1.0, 2000.0, 2000.0)) {
+    // A region that never claims containment, so the descent follows the pointer.
+    struct Everything;
+    impl crate::Overlaps2D for Everything {
+        fn overlaps_box(&self, _: Box2D) -> bool {
+            true
+        }
+    }
+    match stream.search_region(&Everything) {
         Err(StreamError::Format(LoadError::InvalidTree | LoadError::IntegerOverflow)) => {}
         other => panic!("expected a rejection, got {other:?}"),
+    }
+    // A window over the whole tree takes it by its leaf range and never reads it.
+    let full = Box2D::new(-1.0, -1.0, 2000.0, 2000.0);
+    assert_eq!(stream.search(full).unwrap().len(), num_items);
+}
+
+#[test]
+fn pointers_into_a_covered_range_do_not_repeat_items() {
+    // Hostile pointers: every internal node claims the first child group, so cut
+    // nodes lead into leaves an accepted sibling already covers.
+    for interleaved in [false, true] {
+        let (owned, soa) = random_owned(1000, 0xC0B);
+        let mut bytes = if interleaved {
+            owned.to_bytes_interleaved()
+        } else {
+            soa
+        };
+        let (at, stride, num_items, level1_end) = {
+            let opened = open_slice(bytes.clone());
+            let core = &opened.core;
+            let (at, stride) = if interleaved {
+                (core.box0 as usize + core.record, core.box_stride)
+            } else {
+                (core.idx0 as usize, 8)
+            };
+            (at, stride, core.num_items, core.level_bounds[1])
+        };
+        for pos in num_items..level1_end {
+            let off = at + pos * stride;
+            bytes[off..off + 8].copy_from_slice(&0u64.to_le_bytes());
+        }
+        let stream = open_slice(bytes);
+        for hi in [200.0, 500.0, 800.0] {
+            let mut ids = stream.search(Box2D::new(0.0, 0.0, hi, hi)).unwrap();
+            ids.sort_unstable();
+            let found = ids.len();
+            ids.dedup();
+            assert_eq!(ids.len(), found);
+        }
     }
 }
 
@@ -1751,7 +1797,7 @@ fn limits_bound_broad_queries() {
     )
     .unwrap();
     assert!(matches!(
-        read_capped.search(full),
+        read_capped.search(Box2D::new(100.0, 100.0, 900.0, 900.0)),
         Err(StreamError::LimitExceeded)
     ));
 
@@ -2963,6 +3009,22 @@ fn async_wave_counts_match_layout_and_payload_mode() {
             .is_empty()
     );
     assert_eq!(s_v_ilv.core.reader.waves.get(), 3);
+
+    // Accepted subtrees add no dependent read, and a window over everything needs
+    // only the leaf ids.
+    let wide = Box2D::new(100.0, 100.0, 900.0, 900.0);
+    let full = Box2D::new(-1.0, -1.0, 2000.0, 2000.0);
+    for (bytes, query, waves) in [
+        (&soa, wide, 2),
+        (&interleaved, wide, 1),
+        (&soa, full, 1),
+        (&interleaved, full, 1),
+    ] {
+        let stream = open_waves(bytes);
+        let found = pollster::block_on(stream.search_async(query)).unwrap();
+        assert_eq!(found.len(), owned.search(query).len());
+        assert_eq!(stream.core.reader.waves.get(), waves);
+    }
 }
 
 #[test]

@@ -167,7 +167,10 @@ Each index entry pairs with the box at the same node position.
 | internal  | Position of the first child in the previous level. |
 
 An internal node spans up to `node_size` children, clipped by the previous
-level's end.
+level's end. Child groups follow their parents' order: the node of rank `r` on
+level `i > 0` stores `start(i - 1) + r * node_size`, where `start(i)` is the
+first position of level `i`. So a subtree's leaf range follows from the node's
+rank alone, and a reader may use it without following the pointers below.
 
 ## `PYLD` chunk (optional)
 

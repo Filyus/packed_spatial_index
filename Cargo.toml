@@ -93,6 +93,12 @@ harness = false
 name = "paired_visit_nodes"
 harness = false
 
+# A streaming region query with and without taking accepted subtrees whole.
+[[bench]]
+name = "paired_stream_covered"
+harness = false
+required-features = ["stream"]
+
 [[bench]]
 name = "paired_heaviest"
 harness = false

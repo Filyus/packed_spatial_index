@@ -12,6 +12,13 @@ All notable changes to this crate are documented here.
 
 ### Streaming
 
+- Box and region queries over a stream no longer fetch the boxes of a subtree
+  the query fully contains, only its item ids. On 1M 3D boxes a window with half
+  the items reads 14 MB instead of 36 MB; narrow queries are unchanged. This
+  covers search, count, payload and prefix queries, sync and async. Results,
+  their order and the number of dependent round trips stay the same. A wide
+  query may issue more, smaller reads: raise `coalesce_gap_bytes` if
+  `max_reads` is tight. Files in the interleaved layout gain little.
 - `extent()` is now available on all streaming index types with any reader,
   including async-only readers. It still performs no I/O.
 - Added `read_tree_container` and `read_tree_container_async` to load only the

@@ -399,9 +399,11 @@ impl Index2D {
     /// node's index arrives with its box, so a level is one fetch. That is
     /// latency, not volume: the reads inside one fetch are issued concurrently on
     /// the async path, so the file size and the number of reads barely move
-    /// (measured on a 1M-item index and a 160k-hit query: 313 reads in 4 waves
-    /// against 340 reads in 2). Worth it on a remote source, pointless on a local
-    /// file.
+    /// (measured on a 1M-item index and a 160k-hit query: 433 reads in 4 waves
+    /// against 364 reads in 2). The price is bytes on wide queries: ids come with
+    /// their boxes, so a subtree the query covers cannot skip them (11.6 MB
+    /// against 5.4 MB for the same query). Worth it on a remote source, pointless
+    /// on a local file.
     ///
     /// The in-memory loaders and SIMD views read the default layout only.
     /// Shorthand for [`serialize().interleaved()`](Self::serialize); available

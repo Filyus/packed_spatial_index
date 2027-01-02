@@ -103,6 +103,8 @@ assert_eq!(build().finish_simd().unwrap().search_region(&tri), vec![0]);
   over a `RangeReader` without loading it whole (`stream` feature). A windowed
   query over a 100 MB index served from object storage costs only a handful of
   range reads. See the [Cloudflare Worker + R2 example](../wasm-demo/worker).
+  [`read_metadata_from`][read_metadata_from] reads the CRS, content type and
+  attribution the same way.
 - **Distance metrics**: [`haversine_distance_2d`][haversine_distance_2d] and the
   [`EARTH_RADIUS_M`][EARTH_RADIUS_M] constant feed great-circle distances into the
   custom-metric kNN closures.
@@ -205,6 +207,7 @@ assert_eq!(build().finish_simd().unwrap().search_region(&tri), vec![0]);
 [SimdIndex3DF32]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.SimdIndex3DF32.html
 [Index2DF32]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index2DF32.html
 [Index3DF32]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index3DF32.html
+[read_metadata_from]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/fn.read_metadata_from.html
 [StreamIndex2D]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.StreamIndex2D.html
 [StreamIndex3D]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.StreamIndex3D.html
 [Index2DView]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index2DView.html

@@ -197,11 +197,12 @@ pub use sort3d::SortKey3D;
 #[cfg(all(feature = "stream", any(unix, windows)))]
 pub use stream::FileReader;
 #[cfg(feature = "async")]
-pub use stream::{AsyncRangeReader, read_tree_container_async};
+pub use stream::{AsyncRangeReader, read_metadata_from_async, read_tree_container_async};
 #[cfg(feature = "stream")]
 pub use stream::{
     PayloadPrefix, RangeReader, SliceReader, StreamDirectory, StreamError, StreamIndex2D,
-    StreamIndex2DF32, StreamIndex3D, StreamIndex3DF32, StreamLimits, read_tree_container,
+    StreamIndex2DF32, StreamIndex3D, StreamIndex3DF32, StreamLimits, read_metadata_from,
+    read_tree_container,
 };
 pub use traversal::SearchWorkspace;
 pub use triangle::{

@@ -62,6 +62,10 @@ assert_eq!(read_metadata(&bytes)?.crs.as_deref(), Some("EPSG:4326"));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+`read_metadata` needs the whole file in memory. For a file on disk or behind
+HTTP, `read_metadata_from` reads the same fields through a `RangeReader`; see
+[Streaming](#streaming-out-of-core--remote).
+
 The metadata is opaque: the crate stores the strings you give it, verbatim, and
 never parses them. Pair query results with their payloads through the zero-copy
 views or the streaming reader below; the byte layout is in
@@ -289,6 +293,7 @@ queries such as convex polygons and frustums, use the following pairs.
 | Visit payloads | `search_payloads_region_each` | `visit_payloads_region_async` |
 | Visit prefixes | `search_payload_prefixes_region_each` | `visit_payload_prefixes_region_async` |
 | Fetch selected bodies by leaf rank | `payloads_at_ranks_each` | `visit_payloads_at_ranks_async` |
+| Read file metadata (skip tree and payload) | `read_metadata_from` | `read_metadata_from_async` |
 | Load tree-only container (skip payload) | `read_tree_container` | `read_tree_container_async` |
 
 Every `StreamIndex*` also provides `extent()` (returning `Option<Box2D>` or
@@ -298,6 +303,16 @@ reattaching a reader. Use `read_tree_container` / `read_tree_container_async`
 to pull only the `TREE` (and optional `AGGR`) chunks from a large artifact into
 a standalone buffer that loads straight into `Index2D::from_bytes` or
 `Index3D::from_bytes` without fetching payload sections.
+
+To show a remote file's CRS, content type or attribution without opening the
+index, use `read_metadata_from(&reader, StreamLimits::default())` or its async
+counterpart. It works on any index, 2D or 3D, `f64` or `f32`. It reads the
+file's head (`open_head_bytes`, 16 KiB by default) and then the `META` chunk if
+the head did not include it, so a typical call is two small reads. `max_reads`
+and `max_read_bytes` cover the whole call including the head; with a tight byte
+limit, lower `open_head_bytes` as well. If the reader does not report its length
+and `max_read_bytes` is unset, a `META` chunk over 1 MiB is refused with
+`StreamError::LimitExceeded`.
 
 To test for any hit, break on the first id. The async method takes the same
 synchronous callback. Await the traversal itself.

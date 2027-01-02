@@ -287,7 +287,8 @@ Values are **opaque** strings the writer supplied; this format does not parse or
 interpret them (the CRS is whatever identifier the producer chose). Only the
 fields actually set are written. An unknown `field_id` is **skipped**, so new
 fields are non-breaking. A reader gets the metadata with `read_metadata` without
-loading the index; index loaders skip the chunk entirely.
+loading the index, or with `read_metadata_from` from a range reader without
+fetching the file; index loaders skip the chunk entirely.
 
 `META` holds only generic descriptive fields. Derivable facts (extent, counts)
 are recomputed rather than stored, and application-specific data belongs in an

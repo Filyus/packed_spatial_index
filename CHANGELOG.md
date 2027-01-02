@@ -18,6 +18,9 @@ All notable changes to this crate are documented here.
   `TREE` (and optional `AGGR`) chunks from a `RangeReader` / `AsyncRangeReader`
   into a standalone container, skipping large payload sections when constructing
   an owned index.
+- Added `read_metadata_from` and `read_metadata_from_async` to read the CRS,
+  content type and attribution through a `RangeReader` / `AsyncRangeReader`,
+  usually in two small reads, without fetching the tree or the payload.
 - Added `extent_2d()` and `extent_3d()` to `StreamDirectory` for read-free
   cached root bounds without reattaching a reader.
 

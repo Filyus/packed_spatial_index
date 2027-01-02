@@ -111,13 +111,13 @@ impl OpenBytes {
 }
 
 /// Collects the byte ranges the planner still needs and merges them into reads.
-struct Wants<'a> {
+pub(super) struct Wants<'a> {
     bytes: &'a OpenBytes,
     missing: Vec<(u64, u64)>,
 }
 
 impl<'a> Wants<'a> {
-    fn new(bytes: &'a OpenBytes) -> Self {
+    pub(super) fn new(bytes: &'a OpenBytes) -> Self {
         Self {
             bytes,
             missing: Vec::new(),
@@ -125,7 +125,7 @@ impl<'a> Wants<'a> {
     }
 
     /// Return the range if fetched, else record it as wanted.
-    fn get(&mut self, offset: u64, len: usize) -> Option<Vec<u8>> {
+    pub(super) fn get(&mut self, offset: u64, len: usize) -> Option<Vec<u8>> {
         let got = self.bytes.get(offset, len);
         if got.is_none() {
             self.bytes.missing(offset, len, &mut self.missing);
@@ -144,7 +144,7 @@ impl<'a> Wants<'a> {
 
     /// The wanted ranges as `(offset, len)` reads, sorted, with ranges no more
     /// than `gap` bytes apart merged into one.
-    fn into_reads(mut self, gap: u64) -> Vec<(u64, usize)> {
+    pub(super) fn into_reads(mut self, gap: u64) -> Vec<(u64, usize)> {
         self.missing.sort_unstable();
         let mut reads: Vec<(u64, u64)> = Vec::new();
         for (lo, hi) in self.missing {

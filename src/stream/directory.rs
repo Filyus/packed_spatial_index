@@ -183,46 +183,77 @@ pub(super) fn parse_superblock_dir_span(
     Ok(checked_directory_span(chunk_count, file_len)?)
 }
 
-pub(super) fn parse_tree_container_plan(
+/// One chunk directory entry whose byte range has been checked.
+pub(super) struct ChunkEntry {
+    pub(super) tag: [u8; 4],
+    pub(super) critical: bool,
+    pub(super) offset: u64,
+    pub(super) len: u64,
+}
+
+/// Check every directory entry's byte range and hand it to `visit`, then
+/// reject a file longer than its last chunk plus the alignment pad.
+pub(super) fn walk_chunks(
     dir: &[u8],
     dir_end: u64,
     file_len: Option<u64>,
-) -> Result<TreeContainerPlan, StreamError> {
-    let chunk_count = dir.len() / CHUNK_ENTRY_LEN;
+    mut visit: impl FnMut(ChunkEntry) -> Result<(), LoadError>,
+) -> Result<(), LoadError> {
     let mut max_end = dir_end;
-    let mut tree: Option<(u64, u64)> = None;
-    let mut aggr: Option<(u64, u64, bool)> = None;
-    for i in 0..chunk_count {
-        let base = i * CHUNK_ENTRY_LEN;
+    for entry in dir.as_chunks::<CHUNK_ENTRY_LEN>().0 {
         let mut tag = [0u8; 4];
-        tag.copy_from_slice(&dir[base..base + 4]);
-        let flags = read_u32_at(dir, base + 4)?;
-        let offset = read_u64_at(dir, base + 8)?;
-        let len = read_u64_at(dir, base + 16)?;
+        tag.copy_from_slice(&entry[..4]);
+        let flags = read_u32_at(entry, 4)?;
+        let offset = read_u64_at(entry, 8)?;
+        let len = read_u64_at(entry, 16)?;
         let end = offset.checked_add(len).ok_or(LoadError::IntegerOverflow)?;
         if offset < dir_end || file_len.is_some_and(|fl| end > fl) {
-            return Err(StreamError::Format(LoadError::InvalidTree));
+            return Err(LoadError::InvalidTree);
         }
         max_end = max_end.max(end);
-        let critical = flags & CHUNK_FLAG_CRITICAL != 0;
-        if tag == TAG_TREE && tree.is_none() {
-            tree = Some((offset, len));
-        } else if tag == TAG_AGGR && aggr.is_none() {
-            aggr = Some((offset, len, critical));
-        } else if critical && tag != TAG_TREE && tag != TAG_PYLD && tag != TAG_PFIX {
-            return Err(StreamError::Format(LoadError::UnsupportedVersion));
-        }
+        visit(ChunkEntry {
+            tag,
+            critical: flags & CHUNK_FLAG_CRITICAL != 0,
+            offset,
+            len,
+        })?;
     }
 
     let aligned_end = align8_u64(max_end)?;
     if let Some(fl) = file_len
         && fl > aligned_end
     {
-        return Err(StreamError::Format(LoadError::LengthMismatch {
+        return Err(LoadError::LengthMismatch {
             expected: max_end as usize,
             actual: fl as usize,
-        }));
+        });
     }
+    Ok(())
+}
+
+pub(super) fn parse_tree_container_plan(
+    dir: &[u8],
+    dir_end: u64,
+    file_len: Option<u64>,
+) -> Result<TreeContainerPlan, StreamError> {
+    let mut tree: Option<(u64, u64)> = None;
+    let mut aggr: Option<(u64, u64, bool)> = None;
+    walk_chunks(dir, dir_end, file_len, |chunk| {
+        let ChunkEntry {
+            tag,
+            critical,
+            offset,
+            len,
+        } = chunk;
+        if tag == TAG_TREE && tree.is_none() {
+            tree = Some((offset, len));
+        } else if tag == TAG_AGGR && aggr.is_none() {
+            aggr = Some((offset, len, critical));
+        } else if critical && tag != TAG_TREE && tag != TAG_PYLD && tag != TAG_PFIX {
+            return Err(LoadError::UnsupportedVersion);
+        }
+        Ok(())
+    })?;
 
     let (tree_off, tree_len_u64) = tree.ok_or(LoadError::InvalidTree)?;
     let tree_len = usize::try_from(tree_len_u64).map_err(|_| LoadError::IntegerOverflow)?;

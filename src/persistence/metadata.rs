@@ -76,7 +76,7 @@ pub fn read_metadata(bytes: &[u8]) -> Result<FileMetadata, LoadError> {
 }
 
 /// Parse a `META` chunk's flat field list into owned strings.
-fn parse_meta(content: &[u8]) -> Result<FileMetadata, LoadError> {
+pub(crate) fn parse_meta(content: &[u8]) -> Result<FileMetadata, LoadError> {
     let mut md = FileMetadata::default();
     let mut off = 0;
     while off < content.len() {

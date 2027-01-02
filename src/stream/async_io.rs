@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 
 use crate::estimate::{Estimate, box_fraction_2d, box_fraction_3d};
 use crate::geometry::{Box2D, Box3D, Overlaps2D, Overlaps3D};
-use crate::persistence::SUPERBLOCK_LEN;
+use crate::persistence::{FileMetadata, SUPERBLOCK_LEN};
 
 use super::core::{
     EstimateMachine, EstimateStep, TraverseMachine, TraverseStep, emit_leaf_ids, emit_leaf_ids_try,
@@ -12,6 +12,7 @@ use super::directory::{
     parse_superblock_dir_span, parse_tree_container_plan, write_tree_container_header,
 };
 use super::limits::{Budget, COALESCE_GAP_BYTES};
+use super::metadata::{MetadataStep, plan_metadata};
 use super::open::{OpenBytes, OpenStep, head_len, plan_open};
 use super::payload::{PayloadsMachine, PrefixesMachine, RankPayloadsMachine, WaveMachine};
 use super::planner::{AlignedPlan, GatherBatch, apply_gather_run, plan_aligned};
@@ -99,6 +100,57 @@ pub async fn read_tree_container_async<R: AsyncRangeReader>(
             .await?;
     }
     Ok(out)
+}
+
+/// Async counterpart of [`read_metadata_from`](super::read_metadata_from):
+/// read the descriptive metadata of a serialized index through an
+/// [`AsyncRangeReader`], without loading the file.
+///
+/// The reads and the limits are the same as in the sync version. In addition,
+/// [`max_batch_bytes`](StreamLimits::max_batch_bytes) bounds the head and the
+/// following read, each on its own.
+pub async fn read_metadata_from_async<R: AsyncRangeReader>(
+    reader: &R,
+    limits: StreamLimits,
+) -> Result<FileMetadata, StreamError> {
+    let file_len = reader.len();
+    let mut budget = Budget::new(limits);
+    let mut bytes = OpenBytes::default();
+
+    let len = head_len(&limits, file_len);
+    buffer_bytes(&[(0, len)], 0, limits.max_batch_bytes)?;
+    budget.charge_read(len)?;
+    let mut head = vec![0u8; len];
+    match reader.read_exact_at(0, &mut head).await {
+        Ok(()) => {}
+        // See the sync version: a short source of unknown length.
+        Err(e)
+            if e.kind() == io::ErrorKind::UnexpectedEof
+                && file_len.is_none()
+                && len > SUPERBLOCK_LEN =>
+        {
+            head.truncate(SUPERBLOCK_LEN);
+            budget.charge_read(SUPERBLOCK_LEN)?;
+            reader.read_exact_at(0, &mut head).await?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    bytes.insert(0, head);
+
+    loop {
+        match plan_metadata(&bytes, &limits, file_len)? {
+            MetadataStep::Read(reads) => {
+                for &(_, len) in &reads {
+                    budget.charge_read(len)?;
+                }
+                let bufs = read_wave(reader, &reads, limits, None).await?;
+                for (&(offset, _), buf) in reads.iter().zip(bufs) {
+                    bytes.insert(offset, buf);
+                }
+            }
+            MetadataStep::Ready(metadata) => return Ok(metadata),
+        }
+    }
 }
 
 /// Validate lengths before constructing any byte buffers. In particular a

@@ -19,6 +19,8 @@ pub(crate) use container::{CHUNK_ENTRY_LEN, SUPERBLOCK_LEN, plan_container};
 #[cfg(feature = "stream")]
 pub(crate) use container::{CHUNK_FLAG_CRITICAL, FORMAT_VERSION};
 pub use errors::{LoadError, PayloadError};
+#[cfg(feature = "stream")]
+pub(crate) use metadata::parse_meta;
 pub use metadata::{FileMetadata, read_metadata};
 pub(crate) use metadata::{MetaFields, TAG_META};
 pub(crate) use payload::{

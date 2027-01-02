@@ -33,18 +33,20 @@ mod core;
 mod directory;
 mod error;
 mod limits;
+mod metadata;
 mod open;
 mod payload;
 mod planner;
 mod readers;
 
 #[cfg(feature = "async")]
-pub use self::async_io::{AsyncRangeReader, read_tree_container_async};
+pub use self::async_io::{AsyncRangeReader, read_metadata_from_async, read_tree_container_async};
 pub use self::core::PayloadPrefix;
 pub(crate) use self::core::{StreamCore, read_index};
 pub use self::directory::{StreamDirectory, read_tree_container};
 pub use self::error::StreamError;
 pub use self::limits::StreamLimits;
+pub use self::metadata::read_metadata_from;
 #[cfg(any(unix, windows))]
 pub use self::readers::FileReader;
 #[cfg(test)]

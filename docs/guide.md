@@ -747,9 +747,10 @@ still beat or tie the heaviest item already found. That is the same descent as
 kNN with the order flipped and it settles ties the same way: equal weights come
 out in ascending item index, so `search_heaviest(region, k)` is a prefix of
 `search_heaviest(region, k + 1)`. Items whose weight is NaN are never returned.
-The answer is `None` when the index carries no scalar column; the method is on
-the owned `f64` indexes, their views and the SIMD indexes and views, the rows
-that carry aggregates.
+The answer is `None` when the index carries no scalar column. Every in-memory
+index and view has the method, `f64` and `f32`, scalar and SIMD. On the `f32`
+types the region is tested against the stored boxes, which are rounded outward,
+so the items ranked are those `search_region` reports.
 
 This is not a `search_ordered` recipe, though it looks like one: that key is a
 function of a node's *box* and never sees the node, so it cannot read the stored

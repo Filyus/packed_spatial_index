@@ -44,6 +44,11 @@ All notable changes to this crate are documented here.
   `SimdIndex2D`, `SimdIndex2DView`, `SimdIndex3D`, and `SimdIndex3DView`,
   matching the scalar `f64` frontends.
 
+- Added `search_heaviest` and `search_heaviest_each` to the `f32` indexes and
+  views, scalar and SIMD. On 1M boxes the top 10 of a window with 10 000 items
+  takes about 0.12 of the time of searching and selecting; on windows with about
+  one item, searching and selecting is faster on the SIMD `f32` index.
+
 - **Node-by-node traversal with leaf ranges.** Added `visit_nodes` and
   `visit_nodes_with_aggregates` to `Index2D`, `Index3D`, `Index2DView` and
   `Index3DView`. The visitor gets each node's box, its half-open range of leaf

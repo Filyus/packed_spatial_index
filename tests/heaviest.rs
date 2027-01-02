@@ -366,3 +366,123 @@ fn both_forms_match_the_oracle_on_every_frontend() {
         }
     }
 }
+
+/// The `f32` indexes rank the same column over the items their own
+/// `search_region` reports: both forms, `each` included, against sorting those.
+#[cfg(feature = "f32-storage")]
+#[test]
+fn f32_frontends_rank_what_their_region_search_finds() {
+    use packed_spatial_index::{Capsule2D, Capsule3D, HalfSpace3D};
+
+    macro_rules! check {
+        ($idx:expr, $region:expr, $weights:expr, $k:expr) => {{
+            let (region, k): (_, usize) = ($region, $k);
+            let mut want: Vec<usize> = $idx.search_region(region);
+            want.retain(|&i| !$weights[i].is_nan());
+            want.sort_by(|&a, &b| {
+                let heavier = $weights[b].partial_cmp(&$weights[a]).unwrap();
+                heavier.then(a.cmp(&b))
+            });
+            want.truncate(k);
+            assert_eq!($idx.search_heaviest(region, k), Some(want.clone()));
+            assert_eq!(
+                $idx.search_heaviest_forced::<true, _>(region, k),
+                Some(want.clone())
+            );
+            assert_eq!(
+                $idx.search_heaviest_forced::<false, _>(region, k),
+                Some(want.clone())
+            );
+            let mut seen = Vec::new();
+            let _ = $idx.search_heaviest_each(region, |id, w| {
+                if seen.len() == k {
+                    return ControlFlow::Break(());
+                }
+                assert_eq!(w.to_bits(), $weights[id].to_bits());
+                seen.push(id);
+                ControlFlow::Continue(())
+            });
+            assert_eq!(seen, want);
+        }};
+    }
+
+    let mut rng = StdRng::seed_from_u64(417);
+    for (count, node_size) in [(0, 4), (1, 4), (9, 2), (3_000, 16)] {
+        let weights = tied_weights(&mut rng, count);
+        let items = random_boxes_2d(&mut rng, count);
+        let build = || {
+            let mut b = Index2DBuilder::new(count).node_size(node_size);
+            for &x in &items {
+                b.add(x);
+            }
+            b.aggregate_scalar(&weights)
+        };
+        let index = build().finish_f32().unwrap();
+        #[cfg(feature = "simd")]
+        let simd = build().finish_simd_f32().unwrap();
+        #[cfg(feature = "simd")]
+        let bytes = simd.to_bytes();
+        #[cfg(feature = "simd")]
+        let view = packed_spatial_index::SimdIndex2DF32View::from_bytes(&bytes).unwrap();
+        for _ in 0..30 {
+            let w = random_window_2d(&mut rng);
+            let capsule = Capsule2D::new([w.min_x, w.min_y], [w.max_x, w.max_y], 3.0);
+            let half = HalfSpace2D::new(1.0, -0.5, rng.random_range(-60.0..60.0));
+            for k in [0, 1, 10, count + 1] {
+                check!(index, w, weights, k);
+                check!(index, capsule, weights, k);
+                check!(index, half, weights, k);
+                #[cfg(feature = "simd")]
+                {
+                    check!(simd, w, weights, k);
+                    check!(simd, capsule, weights, k);
+                    check!(view, w, weights, k);
+                    check!(view, half, weights, k);
+                }
+            }
+        }
+
+        let items = random_boxes_3d(&mut rng, count);
+        let build = || {
+            let mut b = Index3DBuilder::new(count).node_size(node_size);
+            for &x in &items {
+                b.add(x);
+            }
+            b.aggregate_scalar(&weights)
+        };
+        let index = build().finish_f32().unwrap();
+        #[cfg(feature = "simd")]
+        let simd = build().finish_simd_f32().unwrap();
+        #[cfg(feature = "simd")]
+        let bytes = simd.to_bytes();
+        #[cfg(feature = "simd")]
+        let view = packed_spatial_index::SimdIndex3DF32View::from_bytes(&bytes).unwrap();
+        for _ in 0..30 {
+            let w = random_window_3d(&mut rng);
+            let min = [w.min_x, w.min_y, w.min_z];
+            let capsule = Capsule3D::new(min, [w.max_x, w.max_y, w.max_z], 2.0);
+            let half = HalfSpace3D::new(0.5, 1.0, -1.0, rng.random_range(-60.0..60.0));
+            for k in [0, 1, 10, count + 1] {
+                check!(index, w, weights, k);
+                check!(index, capsule, weights, k);
+                check!(index, half, weights, k);
+                #[cfg(feature = "simd")]
+                {
+                    check!(simd, w, weights, k);
+                    check!(simd, capsule, weights, k);
+                    check!(view, w, weights, k);
+                    check!(view, half, weights, k);
+                }
+            }
+        }
+    }
+
+    // No scalar column, no answer.
+    let mut b = Index2DBuilder::new(1);
+    b.add(Box2D::new(0.0, 0.0, 1.0, 1.0));
+    let bare = b.finish_f32().unwrap();
+    assert_eq!(
+        bare.search_heaviest(Box2D::new(0.0, 0.0, 1.0, 1.0), 1),
+        None
+    );
+}

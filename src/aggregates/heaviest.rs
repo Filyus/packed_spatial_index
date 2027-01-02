@@ -16,8 +16,12 @@ use crate::range::{collect_region, expects_fewer_hits};
 use crate::traversal::ScratchStack;
 use crate::tree_access::TreeAccess;
 use crate::{Index2D, Index2DView, Index3D, Index3DView};
+#[cfg(feature = "f32-storage")]
+use crate::{Index2DF32, Index3DF32};
 #[cfg(feature = "simd")]
 use crate::{SimdIndex2D, SimdIndex2DView, SimdIndex3D, SimdIndex3DView};
+#[cfg(all(feature = "simd", feature = "f32-storage"))]
+use crate::{SimdIndex2DF32, SimdIndex2DF32View, SimdIndex3DF32, SimdIndex3DF32View};
 
 /// A pending entry of [`heaviest_each`]: a node position ranked by the max its
 /// subtree stores, or an item ranked by its own scalar.
@@ -549,6 +553,74 @@ search_heaviest!(
     true,
     "The `k` items of `region` with the largest scalar, heaviest first, read \
      zero-copy from the `AGGR` chunk. `None` without a scalar column. See \
+     [`Index2D::search_heaviest`](crate::Index2D::search_heaviest)."
+);
+#[cfg(feature = "f32-storage")]
+search_heaviest!(
+    Index2DF32,
+    Overlaps2D,
+    corners_2d,
+    MASK_PAYS_IN_2D,
+    "The `k` items of `region` with the largest scalar, heaviest first. `None` \
+     without a scalar column. Boxes are the stored `f32` ones, rounded outward, \
+     so the items ranked are those of `search_region`. See \
+     [`Index2D::search_heaviest`](crate::Index2D::search_heaviest)."
+);
+#[cfg(feature = "f32-storage")]
+search_heaviest!(
+    Index3DF32,
+    Overlaps3D,
+    corners_3d,
+    true,
+    "The `k` items of `region` with the largest scalar, heaviest first. `None` \
+     without a scalar column. Boxes are the stored `f32` ones, rounded outward, \
+     so the items ranked are those of `search_region`. See \
+     [`Index2D::search_heaviest`](crate::Index2D::search_heaviest)."
+);
+#[cfg(all(feature = "simd", feature = "f32-storage"))]
+search_heaviest!(
+    SimdIndex2DF32,
+    Overlaps2D,
+    corners_2d,
+    MASK_PAYS_IN_2D,
+    "The `k` items of `region` with the largest scalar, heaviest first. `None` \
+     without a scalar column. Boxes are the stored `f32` ones, rounded outward, \
+     so the items ranked are those of `search_region`. See \
+     [`Index2D::search_heaviest`](crate::Index2D::search_heaviest)."
+);
+#[cfg(all(feature = "simd", feature = "f32-storage"))]
+search_heaviest!(
+    SimdIndex3DF32,
+    Overlaps3D,
+    corners_3d,
+    true,
+    "The `k` items of `region` with the largest scalar, heaviest first. `None` \
+     without a scalar column. Boxes are the stored `f32` ones, rounded outward, \
+     so the items ranked are those of `search_region`. See \
+     [`Index2D::search_heaviest`](crate::Index2D::search_heaviest)."
+);
+#[cfg(all(feature = "simd", feature = "f32-storage"))]
+search_heaviest!(
+    SimdIndex2DF32View<'_>,
+    Overlaps2D,
+    corners_2d,
+    MASK_PAYS_IN_2D,
+    "The `k` items of `region` with the largest scalar, heaviest first, read \
+     zero-copy from the `AGGR` chunk. `None` without a scalar column. Boxes are \
+     the stored `f32` ones, rounded outward, so the items ranked are those of \
+     `search_region`. See \
+     [`Index2D::search_heaviest`](crate::Index2D::search_heaviest)."
+);
+#[cfg(all(feature = "simd", feature = "f32-storage"))]
+search_heaviest!(
+    SimdIndex3DF32View<'_>,
+    Overlaps3D,
+    corners_3d,
+    true,
+    "The `k` items of `region` with the largest scalar, heaviest first, read \
+     zero-copy from the `AGGR` chunk. `None` without a scalar column. Boxes are \
+     the stored `f32` ones, rounded outward, so the items ranked are those of \
+     `search_region`. See \
      [`Index2D::search_heaviest`](crate::Index2D::search_heaviest)."
 );
 

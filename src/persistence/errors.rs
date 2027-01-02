@@ -1,16 +1,16 @@
 use std::{error::Error, fmt};
 
 /// Error returned when loading an index from bytes.
+///
+/// Non-exhaustive: new conditions get their own variant, so a `match` needs a
+/// fallback arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LoadError {
     /// The buffer does not start with the expected `PSINDEX\0` magic marker.
     BadMagic,
     /// The buffer uses a newer or otherwise unsupported format version.
     UnsupportedVersion,
-    /// The buffer contains item payloads, but this loader exposes only index boxes.
-    ///
-    /// No longer returned: every box-only loader ignores the payload section.
-    PayloadNotSupported,
     /// The buffer ended before a complete header or section could be read.
     Truncated,
     /// The buffer length does not match the length declared by the header.
@@ -39,10 +39,6 @@ impl fmt::Display for LoadError {
         match self {
             LoadError::BadMagic => write!(f, "buffer is not a packed_spatial_index index"),
             LoadError::UnsupportedVersion => write!(f, "unsupported packed_spatial_index format"),
-            LoadError::PayloadNotSupported => write!(
-                f,
-                "buffer contains item payloads, but this loader exposes only index boxes"
-            ),
             LoadError::Truncated => write!(f, "buffer is truncated"),
             LoadError::LengthMismatch { expected, actual } => write!(
                 f,
@@ -63,7 +59,11 @@ impl fmt::Display for LoadError {
 impl Error for LoadError {}
 
 /// Error returned when serializing an index together with item payloads.
+///
+/// Non-exhaustive: new conditions get their own variant, so a `match` needs a
+/// fallback arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PayloadError {
     /// The number of payloads does not equal the index's item count.
     CountMismatch {

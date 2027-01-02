@@ -10,8 +10,12 @@ All notable changes to this crate are documented here.
   sections into a temporary buffer first. Loading 100,000 boxes is about 2.6x
   faster in 2D. The extra copy came in with interleaved loading.
 - The SIMD indexes and views, `f64` and `f32`, now load files that carry a
-  payload and ignore it, as the scalar indexes already did. They used to return
-  `LoadError::PayloadNotSupported`, which no loader returns any more.
+  payload and ignore it, as the scalar indexes already did.
+- **Breaking:** `LoadError::PayloadNotSupported` is gone, as no loader returns it
+  any more.
+- **Breaking:** `LoadError`, `PayloadError` and `StreamError` are now
+  `#[non_exhaustive]`, so the next variant will not be a breaking change. A
+  `match` on them needs a fallback arm.
 
 ### Streaming
 

@@ -3,7 +3,11 @@ use std::io;
 use crate::persistence::LoadError;
 
 /// Error returned by the streaming reader.
+///
+/// Non-exhaustive: new conditions get their own variant, so a `match` needs a
+/// fallback arm.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum StreamError {
     /// An I/O error from the backing [`RangeReader`](super::RangeReader).
     Io(io::Error),

@@ -28,6 +28,7 @@ unspecified unless you asked for one with `search_ordered`.
 | Ray segment | [`raycast`][raycast], [`raycast_into`][raycast_into], [`raycast_with`][raycast_with], [`raycast_closest`][raycast_closest], [`raycast_closest_with`][raycast_closest_with], [`raycast_each`][raycast_each], [`raycast_each_with`][raycast_each_with], [`raycast_any`][raycast_any] |
 | Spatial join | [`join`][join], [`join_each`][join_each] between two indexes; [`pairs`][pairs], [`pairs_each`][pairs_each] for the overlapping pairs within one |
 | Aggregate over a window | [`aggregate`][aggregate] — the exact count / sum / min / max / mask-OR of the hits, folded from per-node summaries (`AGGR` chunk); needs `aggregate_scalar` / `aggregate_mask` at build time |
+| Node by node | [`visit_nodes`][visit_nodes], [`visit_nodes_with_aggregates`][visit_nodes_with_aggregates] on `Index3D` / `Index3DView` — each node with its box and range of leaf ranks, to descend into or take whole; [`leaf_ids`][leaf_ids] turns ranks into item ids on a view |
 | Top-k by weight in a region | [`search_heaviest`][search_heaviest], [`search_heaviest_each`][search_heaviest_each] — the `k` items of a region with the largest `aggregate_scalar` value, heaviest first (ties by item index), best-first over the per-node max of the `AGGR` chunk; `None` without a scalar column |
 | Estimate before you query | [`estimate_count`][estimate_count] — an exact `[lower, upper]` bracket on the hit count from node boxes alone, plus a point estimate; the streaming readers answer it from the cached directory without a read |
 | Radius (within ε) | [`search_within`][search_within], [`search_within_into`][search_within_into], [`search_within_each`][search_within_each], [`search_within_any`][search_within_any], [`count_within`][count_within] — every item whose box lies within `max_distance` of a query box, `max_distance = 0.0` reproducing `search` |
@@ -220,6 +221,9 @@ assert_eq!(build().finish_simd().unwrap().search_region(&tri), vec![0]);
 [BuildError]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/enum.BuildError.html
 [LoadError]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/enum.LoadError.html
 
+[visit_nodes]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index3D.html#method.visit_nodes
+[visit_nodes_with_aggregates]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index3D.html#method.visit_nodes_with_aggregates
+[leaf_ids]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index3DView.html#method.leaf_ids
 [aggregate]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index2D.html#method.aggregate
 [search_heaviest]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index2D.html#method.search_heaviest
 [search_heaviest_each]: https://docs.rs/packed_spatial_index/latest/packed_spatial_index/struct.Index2D.html#method.search_heaviest_each

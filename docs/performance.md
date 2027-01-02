@@ -809,6 +809,33 @@ queries (where no subtrees are contained), and upfront `assert_len` with
 `#[inline(always)]` on `AggregateSource` regressed `search_with_aggregates_each`
 by +20–41% from code bloat.
 
+### Subtree leaf ranges (`visit_nodes`)
+
+Before `visit_nodes`, learning which leaves sit under a node took a workaround:
+build once for `leaf_order()`, build again with every item's rank in
+`aggregate_scalar`, and rebuild the range from the node's min rank and count.
+`paired_visit_nodes` runs both with one shared predicate and checks that they
+emit the same groups and items.
+
+Workload: 131,072 boxes on a sphere, `node_size = 16`, 64 views per row. A node
+is taken as a group once it covers fewer pixels than the limit. Linux VM on a
+shared 2.1 GHz Xeon, one pinned core, two runs of 30 rounds × 5 reps. Times are
+the two medians in µs per view, and the ratio is the median of per-round ratios.
+The repeated min-rank arm read 1.000–1.011.
+
+| view | groups + items per view | min rank | `visit_nodes` | ratio |
+| --- | ---: | ---: | ---: | ---: |
+| orbit, 32 px | 1737 + 7728 | 82.8–97.9 | 71.8–85.3 | **0.87–0.88** |
+| orbit, 4 px | 0 + 33,804 | 205.7–206.7 | 190.3–190.9 | **0.92** |
+| low, 32 px | 0 + 729 | 10.4 | 9.6 | **0.92–0.93** |
+
+The serialized index is 7.83 MB instead of 12.23 MB, because the rank column is
+gone, and one build takes 8.2–8.5 ms where the two took 18.4–19.5 ms.
+
+Leaves get their own loop in the kernel. A first version ran them through the
+same loop as internal nodes and was 5–18% slower than the workaround on the two
+views that open everything down to the items.
+
 ## Overlapping boxes
 
 An R-tree prunes by node bounding box, so the usual worry is that data packed

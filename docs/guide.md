@@ -20,6 +20,7 @@ the method for each need; the notes after it explain the reasoning.
 | To classify hits without re-testing items from covered subtrees | `search_region_each_covered(region, \|id, covered\|)` — passes `covered = true` when an ancestor node already passed `contains_box` | calling `region.contains_box` on every yielded item |
 | Exact `count` / `sum` / `min` / `max` / `mask` over a box or region | `aggregate(box)` / `aggregate_region(region)` on any `f64` or `f32` index built with `aggregate_scalar` / `aggregate_mask` — folds covered subtrees in O(1) | `search` followed by a manual fold |
 | To prune or bulk-accept subtrees by both bounds and scalar/mask attributes | `search_with_aggregates_each(\|bounds, agg\| -> NodeDecision, \|id, covered\|)` on any `f64` or `f32` index with aggregates (`Prune` / `Descend` / `AcceptAll`) | spatial `search` followed by per-item attribute filtering |
+| To take whole subtrees as one unit — one prebuilt stand-in per group, one run of records | `visit_nodes(\|node\| -> NodeStep)` on `Index3D` / `Index3DView` — each node with its box and leaf-rank range, no aggregate columns needed; see [Taking a subtree by its leaf range](#taking-a-subtree-by-its-leaf-range) | storing ranks in `aggregate_scalar` to rebuild the range from a node's min |
 | To fold or aggregate hits (sum, min, push elsewhere) | `visit(query, ..)` | `search` followed by a loop |
 | The *k* nearest to a point | `neighbors` / `neighbors_within` / `neighbors_into` / `neighbors_with` / `neighbors_each` / `neighbors_each_with` — same alloc-vs-buffer choice as above. `neighbors_within` adds a distance cap to the *k*; when there is no *k*, use `search_within` below, which skips the heap and the sort | sorting search results by distance |
 | The *k* nearest under my own distance (lon/lat, weighted, …) | `neighbors_metric(..)` with a `\|box\| -> f64` lower bound — `haversine_distance_2d` ships for geographic data | — |
@@ -851,7 +852,57 @@ A few patterns that work well in practice:
   the flat array are an internal packing detail (dependent on `node_size`, level
   order, and owned vs SoA vs view layout). Built-in aggregates replace external
   per-node tables for static folds across both owned indexes and zero-copy
-  views, while cheap per-query filters belong in the leaf visitor.
+  views, while cheap per-query filters belong in the leaf visitor. To address
+  the items under a node, use its range of leaf ranks, below.
+
+## Taking a subtree by its leaf range
+
+Sometimes a whole subtree should be handled without listing its items: a far
+group drawn as one prebuilt stand-in, or records stored in leaf order read as
+one run. `visit_nodes` on `Index3D` and `Index3DView` shows each node with its
+box and the half-open range of leaf ranks under it, and the visitor answers
+`NodeStep::Descend` or `NodeStep::Skip`:
+
+```rust
+use std::ops::ControlFlow;
+use packed_spatial_index::{Box3D, Index3DBuilder, NodeStep};
+
+let mut b = Index3DBuilder::new(1000).node_size(8);
+for i in 0..1000 {
+    let x = i as f64;
+    b.add(Box3D::new(x, 0.0, 0.0, x + 0.5, 1.0, 1.0));
+}
+let index = b.finish()?;
+
+let (mut groups, mut items) = (Vec::new(), Vec::new());
+let _: ControlFlow<()> = index.visit_nodes(|node| {
+    let size = node.bounds.max_x - node.bounds.min_x;
+    if node.is_leaf {
+        items.push(index.leaf_order()[node.leaves.start]);
+    } else if size < 0.1 * node.bounds.min_x {
+        // Small for its distance from the origin: take the group whole.
+        groups.push(node.leaves);
+        return ControlFlow::Continue(NodeStep::Skip);
+    }
+    ControlFlow::Continue(NodeStep::Descend)
+});
+let grouped: usize = groups.iter().map(|g| g.len()).sum();
+assert_eq!(grouped + items.len(), 1000);
+# Ok::<(), packed_spatial_index::BuildError>(())
+```
+
+- A node comes before its children and siblings come in ascending rank. The
+  ranges of the nodes not descended into are disjoint and ascending, and
+  together they cover every item, so nothing is lost or repeated.
+- A range addresses `leaf_order()` on an owned index and `leaf_ids(range)` on a
+  view. Like the order itself, it belongs to one built index, so build data
+  keyed by range against that index.
+- Use `is_leaf` to recognise an item. The last node of a level can hold a single
+  item, so a range of length one does not prove it.
+- No aggregate columns are needed. If the index has them,
+  `visit_nodes_with_aggregates` also passes each node's `Aggregate`, which
+  leaves the scalar free for a real property such as the largest error or
+  height under the node.
 
 ## Estimate before you query
 

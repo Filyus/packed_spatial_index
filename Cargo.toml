@@ -90,6 +90,10 @@ name = "paired_aggregate"
 harness = false
 
 [[bench]]
+name = "paired_visit_nodes"
+harness = false
+
+[[bench]]
 name = "paired_heaviest"
 harness = false
 

@@ -20,6 +20,7 @@
 use std::ops::ControlFlow;
 
 use crate::index2d::{MASK_CHUNK, for_each_hit, for_each_hit_rev, frame};
+use crate::nodes::{NodeStep, TreeNode, visit_nodes_core};
 use crate::persistence::{
     LoadError, read_f64_le_unchecked, read_u16_at, read_u32_at, read_u64_le_unchecked,
 };
@@ -469,7 +470,10 @@ where
 const MAX_TREE_LEVELS: usize = 32;
 
 #[inline]
-fn compute_level_spans(node_size: usize, level_count: usize) -> [usize; MAX_TREE_LEVELS] {
+pub(crate) fn compute_level_spans(
+    node_size: usize,
+    level_count: usize,
+) -> [usize; MAX_TREE_LEVELS] {
     let mut spans = [usize::MAX; MAX_TREE_LEVELS];
     let mut span = 1usize;
     let limit = level_count.min(MAX_TREE_LEVELS);
@@ -478,6 +482,15 @@ fn compute_level_spans(node_size: usize, level_count: usize) -> [usize; MAX_TREE
         span = span.saturating_mul(node_size);
     }
     spans
+}
+
+/// `node_size^level`, from the precomputed `spans` where they reach.
+#[inline(always)]
+pub(crate) fn level_span(spans: &[usize], node_size: usize, level: usize) -> usize {
+    spans
+        .get(level)
+        .copied()
+        .unwrap_or_else(|| node_size.checked_pow(level as u32).unwrap_or(usize::MAX))
 }
 
 /// Leaf-array count under the node at `pos` on `level`, using precomputed
@@ -625,10 +638,7 @@ where
         } else {
             let child_level = level - 1;
             let level_start = tree.tree_level_bound(child_level);
-            let span = level_spans
-                .get(level)
-                .copied()
-                .unwrap_or_else(|| node_size.checked_pow(level as u32).unwrap_or(usize::MAX));
+            let span = level_span(&level_spans, node_size, level);
             for pos in (node_index..end).rev() {
                 let count = subtree_leaf_count_fast(pos, level_start, span, num_items);
                 let a = internal_aggregate(agg, pos, count, has_scalar, has_mask);
@@ -655,6 +665,30 @@ where
             None => return ControlFlow::Continue(()),
         }
     }
+}
+
+/// [`visit_nodes_core`] with each node's stored [`Aggregate`] alongside.
+pub(crate) fn visit_nodes_with_aggregates_core<B, T, S, F>(
+    tree: &T,
+    agg: &S,
+    mut visitor: F,
+) -> ControlFlow<B>
+where
+    T: TreeAccess,
+    S: AggregateSource,
+    F: FnMut(TreeNode<T::Bounds>, Aggregate) -> ControlFlow<B, NodeStep>,
+{
+    let cols = agg.columns();
+    let has_scalar = cols & COLUMN_SCALAR != 0;
+    let has_mask = cols & COLUMN_MASK != 0;
+    visit_nodes_core(tree, |node, pos| {
+        let summary = if node.is_leaf {
+            leaf_aggregate(agg, pos, has_scalar, has_mask)
+        } else {
+            internal_aggregate(agg, pos, node.leaves.len() as u64, has_scalar, has_mask)
+        };
+        visitor(node, summary)
+    })
 }
 
 /// The running fold of `aggregate_region_core`.

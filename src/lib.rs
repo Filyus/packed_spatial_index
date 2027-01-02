@@ -135,6 +135,7 @@ mod join;
 #[cfg(feature = "simd")]
 mod leftpack;
 mod neighbors;
+mod nodes;
 mod ordered;
 #[cfg(test)]
 mod overlaps_tests;
@@ -186,6 +187,7 @@ pub use index3d_soa::{SimdIndex3D, SimdIndex3DView};
 pub use neighbors::{
     EARTH_RADIUS_M, NeighborWorkspace, haversine_distance_2d, view_depth_2d, view_depth_3d,
 };
+pub use nodes::{NodeStep, TreeNode};
 pub use ordered::{PickHit3D, PickWorkspace};
 pub use persistence::{FileMetadata, LoadError, PayloadError, read_metadata};
 pub use polygon::ConvexPolygon2D;

@@ -817,24 +817,46 @@ build once for `leaf_order()`, build again with every item's rank in
 `paired_visit_nodes` runs both with one shared predicate and checks that they
 emit the same groups and items.
 
-Workload: 131,072 boxes on a sphere, `node_size = 16`, 64 views per row. A node
-is taken as a group once it covers fewer pixels than the limit. Linux VM on a
-shared 2.1 GHz Xeon, one pinned core, two runs of 30 rounds × 5 reps. Times are
-the two medians in µs per view, and the ratio is the median of per-round ratios.
-The repeated min-rank arm read 1.000–1.011.
+Workload: 1,000,000 boxes on a map in 2D and 131,072 boxes on a sphere in 3D,
+`node_size = 16`, 64 views per row. A node is taken as a group once it covers
+fewer pixels than the limit. Linux VM on a shared 2.1 GHz Xeon, one pinned core,
+two runs of 30 rounds × 5 reps. Times are the two medians in µs per view, and
+the ratio is the median of per-round ratios. The repeated min-rank arm read
+0.999–1.039.
 
 | view | groups + items per view | min rank | `visit_nodes` | ratio |
 | --- | ---: | ---: | ---: | ---: |
-| orbit, 32 px | 1737 + 7728 | 82.8–97.9 | 71.8–85.3 | **0.87–0.88** |
-| orbit, 4 px | 0 + 33,804 | 205.7–206.7 | 190.3–190.9 | **0.92** |
-| low, 32 px | 0 + 729 | 10.4 | 9.6 | **0.92–0.93** |
+| 2D wide window, 32 px | 15,828 + 719 | 88.5–112.0 | 53.1–66.3 | **0.59** |
+| 2D mid window, 8 px | 0 + 40,004 | 116.5–146.3 | 103.5–128.7 | **0.88** |
+| 2D close window, 32 px | 0 + 99 | 0.88–0.97 | 0.56–0.61 | **0.63** |
+| 3D orbit, 32 px | 1737 + 7728 | 77.2–100.9 | 69.5–89.4 | **0.89** |
+| 3D orbit, 4 px | 0 + 33,804 | 191.7–208.7 | 179.5–194.0 | **0.93** |
+| 3D low, 32 px | 0 + 729 | 9.0–10.4 | 8.3–9.7 | **0.92** |
 
-The serialized index is 7.83 MB instead of 12.23 MB, because the rank column is
-gone, and one build takes 8.2–8.5 ms where the two took 18.4–19.5 ms.
+Dropping the rank column takes the serialized index from 76.3 to 42.7 MB in 2D
+and from 12.2 to 7.8 MB in 3D. One build replaces two: 62 ms against 150–167 ms
+in 2D, 6.8–8.4 ms against 14.3–19.6 ms in 3D.
 
 Leaves get their own loop in the kernel. A first version ran them through the
-same loop as internal nodes and was 5–18% slower than the workaround on the two
+same loop as internal nodes and was 5–18% slower than the workaround on the 3D
 views that open everything down to the items.
+
+**SIMD and `f32` indexes do not have it.** The visitor decides one node at a
+time in caller code, so there is no group of boxes to test together, and every
+box has to be put back together from its columns. A probe of the same walk over
+1,000,000 items in 2D and in 3D, two runs on the same VM, read against the owned
+`f64` index:
+
+| index | ratio over six views | serialized, 2D / 3D |
+| --- | ---: | ---: |
+| `f64` view | 0.96–1.15 | 42.7 / 59.7 MB |
+| SIMD `f64` | 0.98–1.67 | 42.7 / 59.7 MB |
+| scalar `f32` | 1.05–1.78 | 25.6 / 34.1 MB |
+| SIMD `f32` | 1.08–1.81 | 25.6 / 34.1 MB |
+| owned `f64`, repeated | 0.98–1.14 | |
+
+To walk nodes next to a SIMD `f64` index, open the same bytes as an
+`Index2DView` or `Index3DView`.
 
 ## Overlapping boxes
 

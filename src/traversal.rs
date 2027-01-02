@@ -173,6 +173,7 @@ pub(crate) fn prefetch_node_bytes(
 
 /// Prefetch the first two cache lines of every column for the node group at
 /// `node_index` in a column-backed tree.
+#[cfg(any(feature = "simd", feature = "f32-storage"))]
 #[inline]
 pub(crate) fn prefetch_node_columns<T, const N: usize>(
     columns: [&[T]; N],

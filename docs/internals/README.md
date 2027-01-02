@@ -14,7 +14,7 @@ does and when to use it, see the [guide](../guide.md). For the numbers, see
   `f32`), and `NeighborWorkspace` buffer reuse.
 - **[prefetch.md](prefetch.md)** — hiding the cold cache miss on every tree node by
   prefetching the next node's box while the current one is hit-tested. A free
-  latency hint on range search and all-hits raycast.
+  latency hint on range search, all-hits raycast and kNN.
 - **[payload-prefix-scans.md](payload-prefix-scans.md)** — why reading the first
   few bytes of every matching payload used to cost one range request per match
   over object storage, why neither coalescing setting alone fixes it, and the

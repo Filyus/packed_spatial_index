@@ -18,6 +18,22 @@ use super::{SimdIndex3D, load4};
 
 impl SimdIndex3D {
     #[inline]
+    pub(super) fn prefetch_node(&self, node_index: usize) {
+        crate::traversal::prefetch_node_columns(
+            [
+                &self.min_xs,
+                &self.min_ys,
+                &self.min_zs,
+                &self.max_xs,
+                &self.max_ys,
+                &self.max_zs,
+            ],
+            &self.indices,
+            node_index,
+        );
+    }
+
+    #[inline]
     fn box_at_soa(&self, pos: usize) -> Box3D {
         Box3D::new(
             self.min_xs[pos],
@@ -562,7 +578,7 @@ impl SimdIndex3D {
                 |pos| self.indices[pos],
                 |pos| ray.intersects_box(self.box_at_soa(pos)),
                 false, // Match the SoA all-hits traversal's child push order.
-                |_| {},
+                |node| self.prefetch_node(node),
                 results,
                 stack,
             );
@@ -675,6 +691,9 @@ impl SimdIndex3D {
             if stack.len() > 1 {
                 level = stack.pop().unwrap();
                 node_index = stack.pop().unwrap();
+                if stack.len() > 1 {
+                    self.prefetch_node(stack[stack.len() - 2]);
+                }
             } else {
                 return;
             }
@@ -799,6 +818,9 @@ impl SimdIndex3D {
             if stack.len() > 1 {
                 level = stack.pop().unwrap();
                 node_index = stack.pop().unwrap();
+                if stack.len() > 1 {
+                    self.prefetch_node(stack[stack.len() - 2]);
+                }
             } else {
                 return;
             }
@@ -922,6 +944,9 @@ impl SimdIndex3D {
             if stack.len() > 1 {
                 level = stack.pop().unwrap();
                 node_index = stack.pop().unwrap();
+                if stack.len() > 1 {
+                    self.prefetch_node(stack[stack.len() - 2]);
+                }
             } else {
                 return;
             }

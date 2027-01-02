@@ -61,6 +61,10 @@ All notable changes to this crate are documented here.
 ### Performance
 
 - Anti-join distance queries reuse the traversal stack across input items.
+- All-hits raycasts on views and SIMD indexes, and kNN on every index type, now
+  prefetch the next tree node, as range search already did. On 1M boxes raycasts
+  are 8–12% faster and kNN with `k = 100` is 4–15% faster; small indexes and
+  `k = 1` are unchanged.
 
 ### Persistence
 

@@ -11,6 +11,11 @@ use crate::{
 use super::{Index2D, Index2DView};
 
 impl Index2D {
+    #[inline]
+    pub(super) fn prefetch_node(&self, node_index: usize) {
+        super::prefetch_aos_node(&self.entries, &self.indices, node_index, self.node_size);
+    }
+
     /// Return the indices of all items whose boxes the ray segment touches.
     ///
     /// # Example
@@ -180,6 +185,11 @@ impl Index2D {
 }
 
 impl Index2DView<'_> {
+    #[inline]
+    pub(super) fn prefetch_node(&self, node_index: usize) {
+        crate::traversal::prefetch_node_bytes(self.entries, 32, self.indices, node_index);
+    }
+
     /// Return the indices of all items whose boxes the ray segment touches.
     pub fn raycast(&self, ray: Ray2D) -> Vec<usize> {
         let mut results = Vec::new();
@@ -215,7 +225,7 @@ impl Index2DView<'_> {
             |pos| self.index_at_unchecked(pos),
             |pos| ray.intersects_box(self.entry_at_unchecked(pos)),
             false,
-            |_| {},
+            |node| self.prefetch_node(node),
             results,
             stack,
         );

@@ -1528,7 +1528,12 @@ impl SimdIndex2D {
             }
 
             match node_queue.pop() {
-                Some(node) if node.dist <= cutoff => node_index = node.index,
+                Some(node) if node.dist <= cutoff => {
+                    if let Some(next) = node_queue.peek() {
+                        self.prefetch_node(next.index);
+                    }
+                    node_index = node.index;
+                }
                 _ => break,
             }
         }
@@ -1617,7 +1622,12 @@ impl SimdIndex2D {
             }
 
             match queue.pop() {
-                Some(state) if state.dist <= best_dist => node_index = state.index,
+                Some(state) if state.dist <= best_dist => {
+                    if let Some(next) = queue.peek() {
+                        self.prefetch_node(next.index);
+                    }
+                    node_index = state.index;
+                }
                 _ => return best_index,
             }
         }
@@ -1663,6 +1673,9 @@ impl SimdIndex2D {
                 }
 
                 let node = node_queue.pop().unwrap();
+                if let Some(next) = node_queue.peek() {
+                    self.prefetch_node(next.index);
+                }
                 let upper = upper_bound_level(&self.level_bounds, node.index);
                 let end = (node.index + self.node_size).min(self.level_bounds[upper]);
                 let is_leaf = node.index < self.num_items;
@@ -3968,6 +3981,7 @@ impl<'a> SimdIndex2DView<'a> {
             self.node_size,
             |n| self.level_bound_unchecked(self.upper_bound_level(n)),
             |p| self.index_at(p),
+            |node| self.prefetch_node(node),
             max_results,
             max_distance,
             |pos| self.distance_squared_at(pos, query),
@@ -3994,6 +4008,7 @@ impl<'a> SimdIndex2DView<'a> {
             self.node_size,
             |n| self.level_bound_unchecked(self.upper_bound_level(n)),
             |p| self.index_at(p),
+            |node| self.prefetch_node(node),
             max_distance,
             |pos| self.distance_squared_at(pos, query),
             queue,
@@ -4014,6 +4029,7 @@ impl<'a> SimdIndex2DView<'a> {
             self.node_size,
             |n| self.level_bound_unchecked(self.upper_bound_level(n)),
             |p| self.index_at(p),
+            |node| self.prefetch_node(node),
             max_distance,
             |pos| self.distance_squared_at(pos, query),
             queue,
@@ -4093,6 +4109,11 @@ impl TreeAccess for SimdIndex2DView<'_> {
 }
 
 impl SimdIndex2DView<'_> {
+    #[inline]
+    fn prefetch_node(&self, node_index: usize) {
+        crate::traversal::prefetch_node_bytes(self.entries, 32, self.indices, node_index);
+    }
+
     /// Return the indices of all items whose boxes the ray segment touches.
     pub fn raycast(&self, ray: Ray2D) -> Vec<usize> {
         let mut results = Vec::new();
@@ -4154,6 +4175,9 @@ impl SimdIndex2DView<'_> {
             }
             match stack.pop() {
                 Some(f) => {
+                    if let Some(&next) = stack.last() {
+                        self.prefetch_node(frame::node(next));
+                    }
                     node_index = frame::node(f);
                     level = frame::level(f);
                 }

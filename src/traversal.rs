@@ -152,3 +152,38 @@ pub(crate) fn upper_bound_level(level_bounds: &[usize], node_index: usize) -> us
     }
     lo
 }
+
+/// Prefetch the first two cache lines of the node group at `node_index` in a
+/// byte-backed tree: its `record`-byte boxes and its 8-byte indices.
+#[inline]
+pub(crate) fn prefetch_node_bytes(
+    entries: &[u8],
+    record: usize,
+    indices: &[u8],
+    node_index: usize,
+) {
+    for (section, offset) in [
+        (entries, node_index.wrapping_mul(record)),
+        (indices, node_index.wrapping_mul(8)),
+    ] {
+        prefetch_read(section.as_ptr().wrapping_add(offset));
+        prefetch_read(section.as_ptr().wrapping_add(offset.wrapping_add(64)));
+    }
+}
+
+/// Prefetch the first two cache lines of every column for the node group at
+/// `node_index` in a column-backed tree.
+#[inline]
+pub(crate) fn prefetch_node_columns<T, const N: usize>(
+    columns: [&[T]; N],
+    indices: &[usize],
+    node_index: usize,
+) {
+    let line = 64 / std::mem::size_of::<T>();
+    for column in columns {
+        prefetch_read(column.as_ptr().wrapping_add(node_index));
+        prefetch_read(column.as_ptr().wrapping_add(node_index + line));
+    }
+    prefetch_read(indices.as_ptr().wrapping_add(node_index));
+    prefetch_read(indices.as_ptr().wrapping_add(node_index + 8));
+}

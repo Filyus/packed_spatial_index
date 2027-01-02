@@ -454,6 +454,15 @@ impl crate::neighbors::PointKnn for Index2DF32 {
     type ExactBox = Box2D;
 
     #[inline]
+    fn knn_prefetch(&self, node: usize) {
+        crate::traversal::prefetch_node_columns(
+            [&self.min_xs, &self.min_ys, &self.max_xs, &self.max_ys],
+            &self.indices,
+            node,
+        );
+    }
+
+    #[inline]
     fn knn_num_nodes(&self) -> usize {
         self.min_xs.len()
     }
@@ -798,7 +807,12 @@ impl SimdIndex2DF32 {
             }
 
             match node_queue.pop() {
-                Some(node) if node.dist <= cutoff => node_index = node.index,
+                Some(node) if node.dist <= cutoff => {
+                    if let Some(next) = node_queue.peek() {
+                        crate::neighbors::PointKnn::knn_prefetch(self, next.index);
+                    }
+                    node_index = node.index;
+                }
                 _ => break,
             }
         }
@@ -888,7 +902,12 @@ impl SimdIndex2DF32 {
             }
 
             match queue.pop() {
-                Some(state) if state.dist <= best_dist => node_index = state.index,
+                Some(state) if state.dist <= best_dist => {
+                    if let Some(next) = queue.peek() {
+                        crate::neighbors::PointKnn::knn_prefetch(self, next.index);
+                    }
+                    node_index = state.index;
+                }
                 _ => return best_index,
             }
         }
@@ -935,6 +954,9 @@ impl SimdIndex2DF32 {
                 }
 
                 let node = node_queue.pop().unwrap();
+                if let Some(next) = node_queue.peek() {
+                    crate::neighbors::PointKnn::knn_prefetch(self, next.index);
+                }
                 let end =
                     (node.index + self.node_size).min(level_end_of(&self.level_bounds, node.index));
                 let is_leaf = node.index < self.num_items;
@@ -997,6 +1019,15 @@ impl SimdIndex2DF32 {
 impl crate::neighbors::PointKnn for SimdIndex2DF32 {
     type Point = Point2D;
     type ExactBox = Box2D;
+
+    #[inline]
+    fn knn_prefetch(&self, node: usize) {
+        crate::traversal::prefetch_node_columns(
+            [&self.min_xs, &self.min_ys, &self.max_xs, &self.max_ys],
+            &self.indices,
+            node,
+        );
+    }
 
     #[inline]
     fn knn_num_nodes(&self) -> usize {
@@ -3288,6 +3319,11 @@ impl<'a> SimdIndex2DF32View<'a> {
 impl crate::neighbors::PointKnn for SimdIndex2DF32View<'_> {
     type Point = Point2D;
     type ExactBox = Box2D;
+
+    #[inline]
+    fn knn_prefetch(&self, node: usize) {
+        crate::traversal::prefetch_node_bytes(self.entries, 16, self.indices, node);
+    }
 
     #[inline]
     fn knn_num_nodes(&self) -> usize {

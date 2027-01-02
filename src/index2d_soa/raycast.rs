@@ -517,7 +517,7 @@ impl SimdIndex2D {
                 |pos| self.indices[pos],
                 |pos| ray.intersects_box(self.box_at_soa(pos)),
                 false, // Match the SoA all-hits traversal's child push order.
-                |_| {},
+                |node| self.prefetch_node(node),
                 results,
                 stack,
             );
@@ -617,6 +617,9 @@ impl SimdIndex2D {
             if stack.len() > 1 {
                 level = stack.pop().unwrap();
                 node_index = stack.pop().unwrap();
+                if stack.len() > 1 {
+                    self.prefetch_node(stack[stack.len() - 2]);
+                }
             } else {
                 return;
             }
@@ -729,6 +732,9 @@ impl SimdIndex2D {
             if stack.len() > 1 {
                 level = stack.pop().unwrap();
                 node_index = stack.pop().unwrap();
+                if stack.len() > 1 {
+                    self.prefetch_node(stack[stack.len() - 2]);
+                }
             } else {
                 return;
             }
@@ -840,6 +846,9 @@ impl SimdIndex2D {
             if stack.len() > 1 {
                 level = stack.pop().unwrap();
                 node_index = stack.pop().unwrap();
+                if stack.len() > 1 {
+                    self.prefetch_node(stack[stack.len() - 2]);
+                }
             } else {
                 return;
             }

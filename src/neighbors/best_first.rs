@@ -27,6 +27,7 @@ pub(crate) fn collect_neighbors_two_queue(
     node_size: usize,
     level_end: impl Fn(usize) -> usize,
     index_at: impl Fn(usize) -> usize,
+    prefetch_at: impl Fn(usize),
     max_results: usize,
     max_distance: f64,
     dist: impl Fn(usize) -> f64,
@@ -69,7 +70,12 @@ pub(crate) fn collect_neighbors_two_queue(
         }
 
         match node_queue.pop() {
-            Some(node) if node.dist <= cutoff => node_index = node.index,
+            Some(node) if node.dist <= cutoff => {
+                if let Some(next) = node_queue.peek() {
+                    prefetch_at(next.index);
+                }
+                node_index = node.index;
+            }
             _ => break,
         }
     }
@@ -101,6 +107,7 @@ pub(crate) fn nearest_one(
     node_size: usize,
     level_end: impl Fn(usize) -> usize,
     index_at: impl Fn(usize) -> usize,
+    prefetch_at: impl Fn(usize),
     max_distance: f64,
     dist: impl Fn(usize) -> f64,
     queue: &mut BinaryHeap<NeighborNodeState>,
@@ -133,7 +140,12 @@ pub(crate) fn nearest_one(
             }
         }
         match queue.pop() {
-            Some(state) if state.dist <= best_dist => node_index = state.index,
+            Some(state) if state.dist <= best_dist => {
+                if let Some(next) = queue.peek() {
+                    prefetch_at(next.index);
+                }
+                node_index = state.index;
+            }
             _ => return best_index,
         }
     }
@@ -149,6 +161,7 @@ pub(crate) fn visit_neighbors_two_queue<B>(
     node_size: usize,
     level_end: impl Fn(usize) -> usize,
     index_at: impl Fn(usize) -> usize,
+    prefetch_at: impl Fn(usize),
     max_distance: f64,
     dist: impl Fn(usize) -> f64,
     item_queue: &mut BinaryHeap<NeighborState>,
@@ -180,6 +193,9 @@ pub(crate) fn visit_neighbors_two_queue<B>(
             }
 
             let node = node_queue.pop().unwrap();
+            if let Some(next) = node_queue.peek() {
+                prefetch_at(next.index);
+            }
             let end = (node.index + node_size).min(level_end(node.index));
             let is_leaf = node.index < num_items;
 

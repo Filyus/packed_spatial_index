@@ -24,6 +24,8 @@ pub(crate) trait PointKnn {
     fn knn_node_size(&self) -> usize;
     fn knn_level_end(&self, node: usize) -> usize;
     fn knn_index_at(&self, pos: usize) -> usize;
+    /// Hint that the node group at `node` is read soon.
+    fn knn_prefetch(&self, node: usize);
     fn knn_point_is_valid(point: Self::Point) -> bool;
     fn knn_distance_squared_to(&self, pos: usize, point: Self::Point) -> f64;
     fn exact_distance_squared(point: Self::Point, bbox: Self::ExactBox) -> f64;
@@ -266,6 +268,7 @@ where
         tree.knn_node_size(),
         |n| tree.knn_level_end(n),
         |p| tree.knn_index_at(p),
+        |node| tree.knn_prefetch(node),
         max_distance,
         |pos| tree.knn_distance_squared_to(pos, point),
         &mut workspace.queue,
@@ -289,6 +292,7 @@ fn collect_point_neighbors_with_queues<T: PointKnn + ?Sized>(
         tree.knn_node_size(),
         |n| tree.knn_level_end(n),
         |p| tree.knn_index_at(p),
+        |node| tree.knn_prefetch(node),
         max_results,
         max_distance,
         |pos| tree.knn_distance_squared_to(pos, point),
@@ -340,6 +344,7 @@ fn point_nearest_one<T: PointKnn + ?Sized>(
         tree.knn_node_size(),
         |n| tree.knn_level_end(n),
         |p| tree.knn_index_at(p),
+        |node| tree.knn_prefetch(node),
         max_distance,
         |pos| tree.knn_distance_squared_to(pos, point),
         queue,

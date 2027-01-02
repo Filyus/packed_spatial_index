@@ -65,16 +65,22 @@ The win tracks **how much of the tree the query walks**:
   little is visited (a ray that hits a few clustered boxes opens few nodes, so
   there are few misses to hide). It never regressed.
 
-- **All-hits raycast on views and SIMD indexes**: neutral up to 100k boxes,
-  8–12% at 1M, 12–23% at 8M. SIMD gains the most: its box tests are the cheapest,
-  so waiting for memory is a larger share of the time.
-- **kNN**: grows with `k`, because a larger `k` opens more nodes. At `k = 100`
-  the scalar `f64` frontends gain 4–5% at 1M boxes and 5–8% at 8M, the SIMD ones
-  4–15% and 6–19%. At `k = 1`, or on trees up to 100k boxes, it is mostly within
-  1–2% either way.
+- **All-hits raycast on views and SIMD indexes, and kNN**: share of the time
+  without the hint on a laptop (Ryzen AI 7 350, 16 MB L3), 3D / 2D:
 
-The last two are from a Xeon with a very large shared L3, which hides less of
-the miss cost than a desktop cache does; treat them as indicative.
+  | query | 1M boxes | 8M boxes |
+  | --- | --- | --- |
+  | raycast, view | 0.95 / 0.89 | 0.93 / 0.86 |
+  | raycast, SIMD | 0.87 / 0.84 | 0.72 / 0.69 |
+  | kNN `k = 100`, owned | 0.94 / 0.96 | 0.92 / 0.95 |
+  | kNN `k = 100`, SIMD | 0.74 / 0.79 | 0.69 / 0.78 |
+  | kNN `k = 100`, SIMD `f32` | 0.77 / 0.87 | 0.69 / 0.81 |
+
+  SIMD gains the most: its box tests are the cheapest, so waiting for memory is a
+  larger share of the time. The kNN gain grows with `k`, because a larger `k`
+  opens more nodes; at `k = 1` most types are within noise. On 100k boxes, which
+  fit the cache, nothing changes. A Xeon with a very large shared L3 showed the
+  same order with smaller gains on SIMD.
 
 All were confirmed with a **same-binary A/B** — a prefetching and a
 non-prefetching entry compiled into one binary, alternated on a quiet pinned core
@@ -88,7 +94,8 @@ non-prefetching entry compiled into one binary, alternated on a quiet pinned cor
   negligible issued-but-unneeded prefetch. The win is concentrated on the
   heavy-traversal queries, which are the ones that cost in the first place.
 - **Closest-hit and any-hit raycasts carry no hint.** They open few nodes, and
-  the same A/B put them at 0.93–1.03 of the time with no trend by tree size.
+  the same A/B on the Xeon put them at 0.93–1.03 of the time, with no trend by
+  tree size.
 - **Prefetching every child pushed by kNN**, instead of the heap root, was not
   consistently better and cost up to 1.5% on the owned indexes.
 - Only **one** node of look-ahead is issued. Going deeper (`pf_distance > 1`, as

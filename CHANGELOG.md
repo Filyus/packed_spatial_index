@@ -79,8 +79,8 @@ All notable changes to this crate are documented here.
 - Anti-join distance queries reuse the traversal stack across input items.
 - All-hits raycasts on views and SIMD indexes, and kNN on every index type, now
   prefetch the next tree node, as range search already did. On 1M boxes raycasts
-  are 8–12% faster and kNN with `k = 100` is 4–15% faster; small indexes and
-  `k = 1` are unchanged.
+  are 5–16% faster and kNN with `k = 100` is 4–26% faster, SIMD gaining the
+  most; small indexes and most `k = 1` queries are unchanged.
 - `raycast` on `Index2DF32` and `Index3DF32` uses the same traversal as the `f64`
   indexes: 6–12% faster in 3D, 10–25% faster in 2D on 1M boxes, about 5% slower
   in 2D on 100 000 boxes or fewer.

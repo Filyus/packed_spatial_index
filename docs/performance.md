@@ -1468,7 +1468,7 @@ constant except where they are the subject.
 
 Independently of width, range search, all-hits raycast and kNN **prefetch the
 next tree node** while the current one is tested: a free latency hint worth ~3–5%
-on range, ~5–12% on heavy raycast traversal at 1M boxes, and up to ~15% on SIMD
+on range, ~5–12% on heavy raycast traversal at 1M boxes, and 15–26% on SIMD
 kNN with `k = 100`. See
 [internals/prefetch.md](internals/prefetch.md).
 

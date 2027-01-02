@@ -49,6 +49,10 @@ All notable changes to this crate are documented here.
   takes about 0.12 of the time of searching and selecting; on windows with about
   one item, searching and selecting is faster on the SIMD `f32` index.
 
+- Added `search_into`, `search_with`, `raycast_into`, `raycast_any` and
+  `raycast_each` to `Index2DF32` and `Index3DF32`. `raycast_any` takes 0.04–0.19
+  of the time of `raycast(..).is_empty()` on 1M boxes, 0.31–0.47 on 10 000.
+
 - **Node-by-node traversal with leaf ranges.** Added `visit_nodes` and
   `visit_nodes_with_aggregates` to `Index2D`, `Index3D`, `Index2DView` and
   `Index3DView`. The visitor gets each node's box, its half-open range of leaf
@@ -70,6 +74,9 @@ All notable changes to this crate are documented here.
   prefetch the next tree node, as range search already did. On 1M boxes raycasts
   are 8–12% faster and kNN with `k = 100` is 4–15% faster; small indexes and
   `k = 1` are unchanged.
+- `raycast` on `Index2DF32` and `Index3DF32` uses the same traversal as the `f64`
+  indexes: 6–12% faster in 3D, 10–25% faster in 2D on 1M boxes, about 5% slower
+  in 2D on 100 000 boxes or fewer.
 
 ### Persistence
 

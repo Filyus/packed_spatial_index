@@ -315,3 +315,82 @@ fn f32_knn_rejects_nan_point_and_accepts_negative_zero_cutoff() {
             .is_empty()
     );
 }
+
+/// The buffer-reusing searches and the raycast family against the two
+/// allocating forms, `search` and `raycast`, and against the `f64` index.
+#[test]
+fn reused_buffers_and_raycast_forms_agree() {
+    use packed_spatial_index::SearchWorkspace;
+    use std::ops::ControlFlow;
+
+    let (f64_index, index) = build_both(0x5EED, 20_000);
+    let mut rng = StdRng::seed_from_u64(0xF00D);
+    let mut workspace = SearchWorkspace::new();
+    let mut out = vec![usize::MAX; 3]; // stale content must not survive
+    let (mut hit, mut missed) = (0, 0);
+    for round in 0..400 {
+        let side: f64 = if round % 2 == 0 { 5.0 } else { 600.0 };
+        let (x, y, z): (f64, f64, f64) = (
+            rng.random_range(-50.0..1000.0),
+            rng.random_range(-50.0..1000.0),
+            rng.random_range(-50.0..1000.0),
+        );
+        let window = Box3D::new(x, y, z, x + side, y + side, z + side);
+        let want = index.search(window);
+        assert_eq!(index.count(window), want.len());
+        index.search_into(window, &mut out);
+        assert_eq!(out, want);
+        assert_eq!(index.search_with(window, &mut workspace), want);
+
+        let origin = Point3D::new(x, y, z);
+        let (dx, dy) = (rng.random_range(-1.0..1.0), rng.random_range(-1.0..1.0));
+        let ray = Ray3D::new(origin, dx, dy, rng.random_range(-1.0..1.0), side);
+        for ray in [ray, Ray3D::new(Point3D::new(x, y, z), 0.0, 1.0, 0.0, side)] {
+            let mut want = index.raycast(ray);
+            index.raycast_into(ray, &mut out);
+            assert_eq!(out, want);
+            assert_eq!(index.raycast_any(ray), !want.is_empty());
+            if want.is_empty() {
+                missed += 1;
+            } else {
+                hit += 1;
+            }
+
+            // In entry order, over the same items.
+            let mut seen: Vec<(usize, f64)> = Vec::new();
+            let flow = index.raycast_each(ray, |id, t| {
+                seen.push((id, t));
+                ControlFlow::<()>::Continue(())
+            });
+            assert_eq!(flow, ControlFlow::Continue(()));
+            assert!(seen.windows(2).all(|w| w[0].1 <= w[1].1));
+            let mut ids: Vec<usize> = seen.iter().map(|&(id, _)| id).collect();
+            ids.sort_unstable();
+            want.sort_unstable();
+            assert_eq!(ids, want);
+
+            // Every f64 hit is there and is entered no later than in f64.
+            let _ = f64_index.raycast_each(ray, |id, t| {
+                let (_, t32) = seen.iter().find(|s| s.0 == id).expect("a missed hit");
+                assert!(*t32 <= t, "entry {t32} after the f64 entry {t}");
+                ControlFlow::<()>::Continue(())
+            });
+
+            // Breaking hands the value back.
+            let first = index.raycast_each(ray, |id, _| ControlFlow::Break(id));
+            assert_eq!(first.is_break(), !want.is_empty());
+        }
+    }
+    assert!(hit > 50 && missed > 50, "{hit} hit, {missed} missed");
+
+    let empty = Index3DBuilder::new(0).finish_f32().unwrap();
+    empty.search_into(Box3D::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), &mut out);
+    assert!(out.is_empty());
+    out.push(7);
+    let ray = Ray3D::new(Point3D::new(0.0, 0.0, 0.0), 1.0, 0.0, 0.0, 9.0);
+    empty.raycast_into(ray, &mut out);
+    assert!(out.is_empty());
+    assert!(!empty.raycast_any(ray));
+    let flow = empty.raycast_each(ray, |_, _| ControlFlow::Break(()));
+    assert_eq!(flow, ControlFlow::Continue(()));
+}

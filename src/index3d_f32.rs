@@ -56,7 +56,6 @@ use wide::f64x4;
 // Imports used only by the SIMD query frontend (SimdIndex3DF32 + its view).
 #[cfg(all(feature = "simd", target_arch = "x86_64"))]
 use crate::leftpack::{compress8, leftpack4};
-#[cfg(feature = "simd")]
 use crate::traversal::SearchWorkspace;
 use crate::{config::GATHER_PREFETCH_DISTANCE, traversal::prefetch_read};
 use std::ops::ControlFlow;
@@ -3881,24 +3880,103 @@ impl Index3DF32 {
     /// rather than `search(..).is_empty()`; to count the hits use
     /// [`count`](Self::count) and to fold over them use [`visit`](Self::visit).
     pub fn search(&self, query: Box3D) -> Vec<usize> {
-        let q = Box3DF32::from_box3d_inward(query);
         let mut out = Vec::new();
-        self.collect_hits::<true>(|b| b.overlaps_branchless(q), |b| q.contains(b), &mut out);
+        self.search_into(query, &mut out);
         out
+    }
+
+    /// [`search`](Self::search) into a reused buffer (cleared first).
+    pub fn search_into(&self, query: Box3D, out: &mut Vec<usize>) {
+        self.search_into_stack::<true>(query, out, &mut crate::traversal::ScratchStack::take());
+    }
+
+    /// [`search`](Self::search) with reusable result and traversal buffers.
+    pub fn search_with<'a>(&self, query: Box3D, workspace: &'a mut SearchWorkspace) -> &'a [usize] {
+        self.search_into_stack::<true>(query, &mut workspace.results, &mut workspace.stack);
+        &workspace.results
+    }
+
+    fn search_into_stack<const MASKED: bool>(
+        &self,
+        query: Box3D,
+        out: &mut Vec<usize>,
+        stack: &mut Vec<usize>,
+    ) {
+        out.clear();
+        let q = Box3DF32::from_box3d_inward(query);
+        self.collect_hits::<MASKED>(|b| b.overlaps_branchless(q), |b| q.contains(b), out, stack);
     }
 
     /// Items whose (outward-rounded) box the ray segment crosses. A conservative
     /// superset of [`Index3D::raycast`](crate::Index3D::raycast).
+    ///
+    /// For a boolean test use [`raycast_any`](Self::raycast_any) rather than
+    /// `raycast(..).is_empty()`.
     pub fn raycast(&self, ray: Ray3D) -> Vec<usize> {
         let mut out = Vec::new();
-        let _ = self.visit_hits(
-            |b| ray.intersects_box(b.widen()),
-            |i, _| {
-                out.push(i);
-                ControlFlow::<()>::Continue(())
-            },
-        );
+        self.raycast_into(ray, &mut out);
         out
+    }
+
+    /// [`raycast`](Self::raycast) into a reused buffer (cleared first).
+    pub fn raycast_into(&self, ray: Ray3D, out: &mut Vec<usize>) {
+        crate::raycast::collect_hits::<true>(
+            self.indices.len(),
+            self.num_items,
+            self.node_size,
+            self.level_bounds.len(),
+            |level| self.level_bounds[level],
+            |pos| self.indices[pos],
+            |pos| ray.intersects_box(self.box_at(pos)),
+            true,
+            |node| crate::neighbors::PointKnn::knn_prefetch(self, node),
+            out,
+            &mut crate::traversal::ScratchStack::take(),
+        );
+    }
+
+    /// Whether the ray segment crosses any item's (rounded) box.
+    ///
+    /// Stops at the first hit, in no particular order. `false` is exact: no
+    /// original `f64` box is hit either. `true` may come from a box that only
+    /// the outward rounding made reach the ray.
+    pub fn raycast_any(&self, ray: Ray3D) -> bool {
+        crate::raycast::any_hit::<true>(
+            self.indices.len(),
+            self.num_items,
+            self.node_size,
+            self.level_bounds.len(),
+            |level| self.level_bounds[level],
+            |pos| self.indices[pos],
+            |pos| ray.intersects_box(self.box_at(pos)),
+            &mut crate::traversal::ScratchStack::take(),
+        )
+    }
+
+    /// Visit the items [`raycast`](Self::raycast) finds in nondecreasing entry
+    /// `t` along the ray segment.
+    ///
+    /// The visitor receives `(item index, entry t)`; return
+    /// [`ControlFlow::Break`] to stop early. `t` is where the ray enters the
+    /// stored box, which is rounded outward, so it is never later than the entry
+    /// into the original `f64` box: when refining against exact geometry, stop
+    /// once `t` passes the best exact hit.
+    pub fn raycast_each<B, F>(&self, ray: Ray3D, mut visitor: F) -> ControlFlow<B>
+    where
+        F: FnMut(usize, f64) -> ControlFlow<B>,
+    {
+        let mut workspace =
+            NeighborWorkspace::with_capacity(0, crate::config::DEFAULT_NEIGHBOR_QUEUE_CAPACITY);
+        crate::raycast::visit_hits(
+            self.indices.len(),
+            self.num_items,
+            self.node_size,
+            |node| self.level_bounds[crate::traversal::upper_bound_level(&self.level_bounds, node)],
+            |pos| self.indices[pos],
+            |pos| ray.enter_t(self.box_at(pos)),
+            &mut workspace.queue,
+            &mut visitor,
+        )
     }
 
     /// Visit each item whose (rounded) box overlaps `query`; return
@@ -3925,7 +4003,12 @@ impl Index3DF32 {
     pub fn count(&self, query: Box3D) -> usize {
         let q = Box3DF32::from_box3d_inward(query);
         let mut count = CountSink(0);
-        self.collect_hits::<true>(|b| b.overlaps_branchless(q), |b| q.contains(b), &mut count);
+        self.collect_hits::<true>(
+            |b| b.overlaps_branchless(q),
+            |b| q.contains(b),
+            &mut count,
+            &mut crate::traversal::ScratchStack::take(),
+        );
         count.0
     }
 
@@ -4012,9 +4095,12 @@ impl Index3DF32 {
     /// same order; for timing both in one binary.
     #[doc(hidden)]
     pub fn search_forced<const MASKED: bool>(&self, query: Box3D) -> Vec<usize> {
-        let q = Box3DF32::from_box3d_inward(query);
         let mut out = Vec::new();
-        self.collect_hits::<MASKED>(|b| b.overlaps_branchless(q), |b| q.contains(b), &mut out);
+        self.search_into_stack::<MASKED>(
+            query,
+            &mut out,
+            &mut crate::traversal::ScratchStack::take(),
+        );
         out
     }
 
@@ -4038,11 +4124,12 @@ impl Index3DF32 {
         hit: impl Fn(Box3DF32) -> bool,
         covers: impl Fn(Box3DF32) -> bool,
         sink: &mut impl HitSink,
+        stack: &mut Vec<usize>,
     ) {
+        stack.clear();
         if self.indices.is_empty() {
             return;
         }
-        let mut stack: Vec<usize> = Vec::new();
         let mut node_index = self.indices.len() - 1;
         let mut level = self.level_bounds.len() - 1;
         let mut contained = false;
@@ -4056,9 +4143,7 @@ impl Index3DF32 {
                 let (first, last) = leaf_group_range(self, node_index, end, level);
                 sink.all(&self.indices[first..last]);
             } else {
-                self.collect_node::<MASKED>(
-                    node_index, end, level, &hit, &covers, sink, &mut stack,
-                );
+                self.collect_node::<MASKED>(node_index, end, level, &hit, &covers, sink, stack);
             }
             match stack.pop() {
                 Some(f) => {

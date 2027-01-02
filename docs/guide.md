@@ -207,7 +207,10 @@ The empty cells are intentional, not gaps to fill:
   where your index already lives, not because it is faster there.
 - The `f32` indexes answer range, point-kNN, and (scalar only) raycast as a
   conservative superset; refine with the `*_exact` family against your own `f64`
-  boxes. The SIMD `f32` frontend carries no payload and no raycast; the compact
+  boxes. The scalar types raycast with `raycast`, `raycast_into`, `raycast_any`
+  and `raycast_each`; there is no `raycast_closest`, because the nearest rounded
+  box need not be the nearest original one. Walk `raycast_each` and refine. The
+  SIMD `f32` frontend carries no payload and no raycast; the compact
   mesh-BVH story uses the scalar `Index3DF32` (AABBs from `from_triangles`,
   triangles as the payload).
 - Payload read lives on the byte views and `StreamIndex*`, not the owned or SIMD
